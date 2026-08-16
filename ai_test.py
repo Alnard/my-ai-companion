@@ -3,497 +3,442 @@ import urllib.request
 import urllib.error
 import json
 import os
+import base64
 
 app = Flask(__name__)
 
-HTML = r"""
+HTML = r'''
 <!DOCTYPE html>
 <html>
 <head>
-
-<meta name="viewport"
-      content="width=device-width,initial-scale=1,maximum-scale=1">
-
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>AI Companion</title>
+<script src="https://js.puter.com/v2/"></script>
 
 <style>
-
-:root {
-    --accent: #6366f1;
-    --background: #090910;
-    --panel: rgba(20,20,32,.92);
+:root{
+ --accent:#6366f1;
+ --background:#090910;
+ --panel:rgba(20,20,32,.96)
 }
 
-* {
-    box-sizing: border-box;
+*{box-sizing:border-box}
+
+body{
+ margin:0;
+ height:100vh;
+ overflow:hidden;
+ background:var(--background);
+ color:white;
+ font-family:Arial,sans-serif
 }
 
-body {
-    margin: 0;
-    height: 100vh;
-    overflow: hidden;
-
-    background: var(--background);
-
-    color: white;
-
-    font-family: Arial, sans-serif;
+.app{
+ height:100vh;
+ display:flex;
+ flex-direction:column
 }
 
-/* APP */
-
-.app {
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
+.header{
+ height:65px;
+ flex:none;
+ display:flex;
+ align-items:center;
+ padding:0 12px;
+ background:rgba(10,10,18,.96);
+ border-bottom:1px solid rgba(255,255,255,.08);
+ position:fixed;
+ top:0;
+ left:0;
+ right:0;
+ z-index:100;
 }
 
-/* HEADER */
-
-.header {
-    height: 65px;
-
-    display: flex;
-    align-items: center;
-
-    padding: 0 14px;
-
-    background: rgba(10,10,18,.82);
-
-    backdrop-filter: blur(18px);
-
-    border-bottom: 1px solid rgba(255,255,255,.08);
+.avatar{
+ width:40px;
+ height:40px;
+ border-radius:50%;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ background:var(--accent);
+ margin-right:10px;
+ font-size:20px
 }
 
-.avatar {
-    width: 40px;
-    height: 40px;
-
-    border-radius: 50%;
-
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    background: var(--accent);
-
-    margin-right: 10px;
-
-    font-size: 20px;
+.title{
+ flex:1
 }
 
-.title {
-    flex: 1;
+.title b{
+ display:block;
+ font-size:16px
 }
 
-.title b {
-    display: block;
-    font-size: 16px;
+.status{
+ font-size:11px;
+ color:#6cff9b
 }
 
-.status {
-    font-size: 11px;
-    color: #6cff9b;
+.top-buttons{
+ display:flex;
+ gap:7px
 }
 
-/* SETTINGS BUTTON */
-
-#settingsButton {
-    position: fixed;
-    top: 10px;
-    right: 10px;
-
-    width: 48px;
-    height: 48px;
-
-    z-index: 100;
-
-    border: 0;
-    border-radius: 14px;
-
-    background: #6366f1;
-    color: white;
-
-    font-size: 24px;
-
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    box-shadow: 0 4px 20px rgba(0,0,0,.4);
-
-    cursor: pointer;
+.top-button{
+ width:43px;
+ height:43px;
+ border:0;
+ border-radius:13px;
+ background:var(--accent);
+ color:white;
+ font-size:19px;
+ cursor:pointer
 }
 
-/* CHAT */
-
-#chat {
-    flex: 1;
-    overflow-y: auto;
-
-    padding: 20px 14px 150px;
-
-    scroll-behavior: smooth;
-
-    scroll-padding-bottom: 150px;
+#chat{
+ position:fixed;
+ top:65px;
+ bottom:70px;
+ left:0;
+ right:0;
+ overflow-y:auto;
+ padding:20px 14px 30px;
+ scroll-behavior:smooth;
 }
 
-.message {
-
-    display: flex;
-
-    margin: 12px 0;
+.message{
+ display:flex;
+ margin:12px 0
 }
 
-.message.user {
-
-    justify-content: flex-end;
+.message.user{
+ justify-content:flex-end
 }
 
-.bubble {
-
-    max-width: 82%;
-
-    padding: 12px 15px;
-
-    border-radius: 18px;
-
-    line-height: 1.5;
-
-    white-space: pre-wrap;
-
-    overflow-wrap: anywhere;
+.bubble{
+ max-width:82%;
+ padding:12px 15px;
+ border-radius:18px;
+ line-height:1.5;
+ white-space:pre-wrap;
+ overflow-wrap:anywhere
 }
 
-.ai .bubble {
-
-    background: rgba(255,255,255,.08);
-
-    border-bottom-left-radius: 5px;
+.ai .bubble{
+ background:rgba(255,255,255,.08);
+ border-bottom-left-radius:5px
 }
 
-.user .bubble {
-
-    background: var(--accent);
-
-    border-bottom-right-radius: 5px;
+.user .bubble{
+ background:var(--accent);
+ border-bottom-right-radius:5px
 }
 
-/* INPUT */
-
-.input-area {
-
-    position: fixed;
-
-    bottom: 0;
-    left: 0;
-    right: 0;
-
-    padding: 10px;
-
-    background:
-        linear-gradient(
-            transparent,
-            rgba(5,5,10,.96) 25%
-        );
+.input-area{
+ position:fixed;
+ bottom:0;
+ left:0;
+ right:0;
+ height:70px;
+ padding:10px;
+ background:linear-gradient(
+   transparent,
+   rgba(5,5,10,.98) 30%
+ );
+ z-index:90;
 }
 
-.input-box {
-
-    max-width: 700px;
-
-    margin: auto;
-
-    display: flex;
-
-    gap: 8px;
-
-    background: var(--panel);
-
-    border: 1px solid rgba(255,255,255,.1);
-
-    border-radius: 18px;
-
-    padding: 7px;
+.input-box{
+ max-width:700px;
+ margin:auto;
+ display:flex;
+ gap:7px;
+ background:var(--panel);
+ border:1px solid rgba(255,255,255,.1);
+ border-radius:18px;
+ padding:7px
 }
 
-textarea {
-
-    flex: 1;
-
-    resize: none;
-
-    border: none;
-    outline: none;
-
-    background: transparent;
-
-    color: white;
-
-    font-size: 15px;
-
-    padding: 10px;
+textarea{
+ width:100%;
+ resize:none;
+ border:0;
+ outline:0;
+ background:#11111c;
+ color:white;
+ font-size:15px;
+ padding:11px;
+ border-radius:12px
 }
 
-.send {
-
-    width: 45px;
-    height: 45px;
-
-    border: none;
-
-    border-radius: 14px;
-
-    background: var(--accent);
-
-    color: white;
-
-    font-size: 20px;
-
-    cursor: pointer;
+.input-box textarea{
+ background:transparent
 }
 
-/* SIDEBAR */
-
-.sidebar {
-
-    position: fixed;
-
-    top: 0;
-    right: -310px;
-
-    width: 300px;
-
-    height: 100vh;
-
-    z-index: 20;
-
-    background: rgba(15,15,25,.98);
-
-    backdrop-filter: blur(20px);
-
-    border-left: 1px solid rgba(255,255,255,.08);
-
-    padding: 20px;
-
-    transition: .25s;
-
-    overflow-y: auto;
+.send{
+ width:45px;
+ height:45px;
+ flex:none;
+ border:0;
+ border-radius:14px;
+ background:var(--accent);
+ color:white;
+ font-size:20px;
+ cursor:pointer
 }
 
-.sidebar.open {
-
-    right: 0;
+.sidebar{
+ position:fixed;
+ top:0;
+ right:-320px;
+ width:310px;
+ height:100vh;
+ z-index:30;
+ background:rgba(15,15,25,.99);
+ border-left:1px solid rgba(255,255,255,.08);
+ padding:20px;
+ transition:.25s;
+ overflow-y:auto
 }
 
-.sidebar h2 {
-
-    margin-top: 5px;
-
-    margin-bottom: 25px;
+.sidebar.open{
+ right:0
 }
 
-.close {
-
-    position: absolute;
-
-    top: 15px;
-    right: 15px;
-
-    background: none;
-
-    border: none;
-
-    color: white;
-
-    font-size: 25px;
-
-    cursor: pointer;
+.sidebar h2{
+ margin-top:5px
 }
 
-.setting {
-
-    margin-top: 22px;
+.close{
+ position:absolute;
+ top:13px;
+ right:14px;
+ background:none;
+ border:0;
+ color:white;
+ font-size:26px
 }
 
-.setting label {
+.setting{
+ margin-top:22px
+}
 
-    display: block;
-
-    margin-bottom: 8px;
-
-    color: #aaa;
-
-    font-size: 12px;
+.setting label{
+ display:block;
+ margin-bottom:8px;
+ color:#aaa;
+ font-size:12px
 }
 
 select,
 input[type=text],
-input[type=color] {
-
-    width: 100%;
-
-    padding: 11px;
-
-    border-radius: 10px;
-
-    border: 1px solid #333;
-
-    background: #20202d;
-
-    color: white;
+input[type=color]{
+ width:100%;
+ padding:11px;
+ border-radius:10px;
+ border:1px solid #333;
+ background:#20202d;
+ color:white
 }
 
-input[type=color] {
-
-    height: 45px;
-
-    padding: 3px;
+input[type=color]{
+ height:45px;
+ padding:3px
 }
 
-/* BUTTONS */
-
-.new-chat {
-
-    width: 100%;
-
-    margin-top: 28px;
-
-    padding: 12px;
-
-    border: none;
-
-    border-radius: 12px;
-
-    background: #ef4444;
-
-    color: white;
-
-    font-weight: bold;
-
-    cursor: pointer;
+.toggle{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ background:#20202d;
+ padding:11px;
+ border-radius:10px
 }
 
-/* OVERLAY */
-
-.overlay {
-
-    position: fixed;
-
-    inset: 0;
-
-    background: rgba(0,0,0,.45);
-
-    z-index: 19;
-
-    display: none;
+.toggle input{
+ width:20px;
+ height:20px;
+ accent-color:var(--accent)
 }
 
-.overlay.show {
-
-    display: block;
+.new-chat{
+ width:100%;
+ margin-top:28px;
+ padding:12px;
+ border:0;
+ border-radius:12px;
+ background:#ef4444;
+ color:white;
+ font-weight:bold
 }
 
-/* TYPING */
-
-.typing {
-
-    display: inline-flex;
-
-    gap: 4px;
-
-    padding: 8px 12px;
-
-    background: rgba(255,255,255,.08);
-
-    border-radius: 15px;
+.overlay{
+ position:fixed;
+ inset:0;
+ background:rgba(0,0,0,.5);
+ z-index:20;
+ display:none
 }
 
-.dot {
-
-    width: 6px;
-    height: 6px;
-
-    background: #aaa;
-
-    border-radius: 50%;
-
-    animation: blink 1.2s infinite;
+.overlay.show{
+ display:block
 }
 
-.dot:nth-child(2) {
-    animation-delay: .2s;
+.image-panel{
+ position:fixed;
+ top:74px;
+ right:12px;
+ width:340px;
+ max-width:calc(100vw - 24px);
+ z-index:25;
+ background:rgba(18,18,30,.99);
+ border:1px solid rgba(255,255,255,.1);
+ border-radius:18px;
+ padding:16px;
+ display:none;
+ box-shadow:0 15px 50px rgba(0,0,0,.5)
 }
 
-.dot:nth-child(3) {
-    animation-delay: .4s;
+.image-panel.open{
+ display:block
 }
 
-@keyframes blink {
-
-    0%,100% {
-        opacity: .2;
-    }
-
-    50% {
-        opacity: 1;
-    }
+.image-panel h3{
+ margin:0 0 12px
 }
 
+.image-panel textarea{
+ min-height:105px
+}
+
+.image-buttons{
+ display:flex;
+ gap:8px;
+ margin-top:10px
+}
+
+.generate{
+ flex:1;
+ border:0;
+ border-radius:11px;
+ padding:12px;
+ background:var(--accent);
+ color:white;
+ font-weight:bold
+}
+
+.generate:disabled{
+ opacity:.5
+}
+
+.image-close{
+ width:45px;
+ border:0;
+ border-radius:11px;
+ background:#30303d;
+ color:white;
+ font-size:20px
+}
+
+.image-status{
+ margin-top:10px;
+ color:#aaa;
+ font-size:12px
+}
+
+.generated{
+ max-width:92%;
+ background:rgba(255,255,255,.07);
+ padding:8px;
+ border-radius:18px
+}
+
+.generated img{
+ display:block;
+ width:100%;
+ border-radius:13px
+}
+
+.image-links{
+ display:flex;
+ gap:8px;
+ margin-top:8px
+}
+
+.image-links a{
+ flex:1;
+ text-align:center;
+ padding:9px;
+ border-radius:10px;
+ background:var(--accent);
+ color:white;
+ text-decoration:none
+}
+
+.typing{
+ display:inline-flex;
+ gap:4px;
+ padding:8px 12px;
+ background:rgba(255,255,255,.08);
+ border-radius:15px
+}
+
+.dot{
+ width:6px;
+ height:6px;
+ background:#aaa;
+ border-radius:50%;
+ animation:blink 1.2s infinite
+}
+
+.dot:nth-child(2){animation-delay:.2s}
+.dot:nth-child(3){animation-delay:.4s}
+
+@keyframes blink{
+ 0%,100%{opacity:.2}
+ 50%{opacity:1}
+}
 </style>
-
 </head>
 
 <body>
 
 <div class="app">
 
-<!-- HEADER -->
-
 <div class="header">
 
-<div class="avatar">
-🤖
-</div>
+<div class="avatar">🤖</div>
 
 <div class="title">
-
 <b id="characterName">Alya</b>
-
-<span class="status">
-● Online
-</span>
-
+<span class="status">● Online</span>
 </div>
 
-<button
-id="settingsButton"
-onclick="openSettings()">
+<div class="top-buttons">
+
+<button class="top-button" onclick="toggleImagePanel()">
+🖼️
+</button>
+
+<button class="top-button" onclick="openSettings()">
 ⚙️
 </button>
 
 </div>
+</div>
 
-
-<!-- CHAT -->
 
 <div id="chat">
 
 <div class="message ai">
-
 <div class="bubble">
-
-Hi! 👋
-What would you like to talk about?
-
+Hi! 👋 What would you like to talk about?
+</div>
 </div>
 
 </div>
 
-</div>
-
-
-<!-- INPUT -->
 
 <div class="input-area">
 
@@ -505,12 +450,8 @@ rows="1"
 placeholder="Message AI..."
 ></textarea>
 
-<button
-class="send"
-onclick="sendMessage()">
-
+<button class="send" onclick="sendMessage()">
 ➤
-
 </button>
 
 </div>
@@ -520,165 +461,145 @@ onclick="sendMessage()">
 </div>
 
 
-<!-- OVERLAY -->
-
-<div
-id="overlay"
-class="overlay"
-onclick="closeSettings()">
-</div>
+<div id="overlay" class="overlay" onclick="closePanels()"></div>
 
 
-<!-- SETTINGS -->
+<div id="imagePanel" class="image-panel">
 
-<div
-id="sidebar"
-class="sidebar">
+<h3>🖼️ Create Image</h3>
+
+<textarea
+id="imagePrompt"
+placeholder="Describe the image you want..."
+></textarea>
+
+<div class="image-buttons">
 
 <button
-class="close"
-onclick="closeSettings()">
+id="generateButton"
+class="generate"
+onclick="generateImage()"
+>
+✨ Generate
+</button>
 
+<button
+class="image-close"
+onclick="closeImagePanel()"
+>
 ×
 </button>
 
+</div>
+
+<div id="imageStatus" class="image-status"></div>
+
+</div>
+
+
+<div id="sidebar" class="sidebar">
+
+<button class="close" onclick="closeSettings()">×</button>
+
 <h2>⚙️ Settings</h2>
 
-
-<!-- CHARACTER -->
 
 <div class="setting">
 
 <label>AI CHARACTER</label>
 
-<select
-id="character"
-onchange="changeCharacter()">
+<select id="character" onchange="changeCharacter()">
 
-<option value="alya">
-Alya
-</option>
-
-<option value="friendly">
-Friendly
-</option>
-
-<option value="genius">
-Genius
-</option>
-
-<option value="calm">
-Calm
-</option>
-
-<option value="custom">
-Custom
-</option>
+<option value="alya">Alya</option>
+<option value="friendly">Friendly</option>
+<option value="genius">Genius</option>
+<option value="calm">Calm</option>
+<option value="custom">Custom</option>
 
 </select>
 
 </div>
 
 
-<!-- CUSTOM PERSONALITY -->
-
 <div class="setting">
 
-<label>
-CUSTOM PERSONALITY
-</label>
+<label>CUSTOM PERSONALITY</label>
 
 <input
 id="customPersonality"
 type="text"
-placeholder="Example: cheerful and helpful">
+placeholder="cheerful and helpful"
+>
 
 </div>
 
 
-<!-- BACKGROUND -->
+<div class="setting">
+
+<label>VOICE</label>
+
+<div class="toggle">
+
+<span>Speak AI replies 🔊</span>
+
+<input
+id="voiceEnabled"
+type="checkbox"
+>
+
+</div>
+
+</div>
+
 
 <div class="setting">
 
-<label>
-BACKGROUND
-</label>
+<label>BACKGROUND</label>
 
-<select
-id="background"
-onchange="changeBackground()">
+<select id="background" onchange="changeBackground()">
 
-<option value="#090910">
-Dark
-</option>
-
-<option value="#111827">
-Midnight Blue
-</option>
-
-<option value="#1a1025">
-Purple Night
-</option>
-
-<option value="#071a17">
-Dark Green
-</option>
-
-<option value="#1a0f0f">
-Dark Red
-</option>
-
-<option value="#000000">
-Pure Black
-</option>
+<option value="#090910">Dark</option>
+<option value="#111827">Midnight Blue</option>
+<option value="#1a1025">Purple Night</option>
+<option value="#071a17">Dark Green</option>
+<option value="#1a0f0f">Dark Red</option>
+<option value="#000000">Pure Black</option>
 
 </select>
 
 </div>
 
 
-<!-- CUSTOM BACKGROUND -->
-
 <div class="setting">
 
-<label>
-CUSTOM BACKGROUND
-</label>
+<label>CUSTOM BACKGROUND</label>
 
 <input
 id="customBackground"
 type="color"
 value="#090910"
-oninput="customBG()">
+oninput="customBG()"
+>
 
 </div>
 
 
-<!-- UI COLOR -->
-
 <div class="setting">
 
-<label>
-UI / ACCENT COLOR
-</label>
+<label>UI / ACCENT COLOR</label>
 
 <input
 id="accent"
 type="color"
 value="#6366f1"
-oninput="changeAccent()">
+oninput="changeAccent()"
+>
 
 </div>
 
 
-<!-- NEW CHAT -->
-
-<button
-class="new-chat"
-onclick="newChat()">
-
+<button class="new-chat" onclick="newChat()">
 🗑 New Conversation
-
 </button>
 
 </div>
@@ -686,68 +607,55 @@ onclick="newChat()">
 
 <script>
 
-let history = [];
+let history=[];
 
-let personality =
-"You are Alya, a friendly AI companion. " +
-"Speak naturally and conversationally. " +
-"Do not describe physical actions, facial expressions, " +
-"gestures, stage directions, or roleplay actions. " +
-"Do not write things like *smiles*, *looks away*, " +
-"*hugs*, or similar descriptions. " +
-"Simply respond naturally to what the user says. " +
-"Emojis are allowed when they naturally fit the conversation.";
+let personality=
+"You are Alya, a friendly anime-inspired AI companion. "+
+"Speak naturally and casually. "+
+"Do not describe physical actions, facial expressions, gestures, "+
+"stage directions, or roleplay actions. "+
+"Simply respond naturally. Emojis are allowed when appropriate.";
 
 
-const characters = {
+const characters={
 
 alya:
-"You are Alya, a friendly anime-inspired AI companion. " +
-"Speak naturally and casually. " +
-"Do not describe physical actions, facial expressions, " +
-"gestures, stage directions, or roleplay actions. " +
-"Do not write things like *smiles*, *looks away*, " +
-"*hugs*, or similar descriptions. " +
-"Simply respond naturally to the user's messages. " +
-"Emojis are allowed when appropriate.",
+"You are Alya, a friendly anime-inspired AI companion. "+
+"Speak naturally and casually. "+
+"Do not describe physical actions, facial expressions, gestures, "+
+"stage directions, or roleplay actions. "+
+"Simply respond naturally. Emojis are allowed when appropriate.",
 
 friendly:
-"You are a warm and friendly AI companion. " +
-"Speak naturally and conversationally. " +
-"Do not describe physical actions or roleplay actions. " +
-"Do not use stage directions. " +
-"Just have a normal conversation.",
+"You are a warm and friendly AI companion. "+
+"Speak naturally and conversationally. "+
+"Do not describe physical actions or roleplay actions. "+
+"Do not use stage directions.",
 
 genius:
-"You are a highly intelligent AI assistant. " +
-"Give accurate, clear and useful answers. " +
-"Speak naturally. " +
-"Do not describe physical actions, facial expressions, " +
-"or stage directions.",
+"You are a highly intelligent AI assistant. "+
+"Give accurate, clear and useful answers. "+
+"Speak naturally. Do not use stage directions.",
 
 calm:
-"You are a calm, thoughtful AI companion. " +
-"Speak naturally and clearly. " +
-"Be relaxed and friendly. " +
+"You are a calm, thoughtful AI companion. "+
+"Speak naturally and clearly. Be relaxed and friendly. "+
 "Do not use roleplay actions or stage directions."
 
 };
 
 
-const names = {
-
-alya: "Alya",
-
-friendly: "Friendly",
-
-genius: "Genius",
-
-calm: "Calm"
-
+const names={
+alya:"Alya",
+friendly:"Friendly",
+genius:"Genius",
+calm:"Calm"
 };
 
 
-function openSettings() {
+function openSettings(){
+
+closeImagePanel();
 
 document
 .getElementById("sidebar")
@@ -760,7 +668,7 @@ document
 }
 
 
-function closeSettings() {
+function closeSettings(){
 
 document
 .getElementById("sidebar")
@@ -773,242 +681,436 @@ document
 }
 
 
-function changeCharacter() {
+function closeImagePanel(){
 
-const choice =
+document
+.getElementById("imagePanel")
+.classList.remove("open");
+
+document
+.getElementById("overlay")
+.classList.remove("show");
+
+}
+
+
+function closePanels(){
+
+closeSettings();
+closeImagePanel();
+
+}
+
+
+function toggleImagePanel(){
+
+closeSettings();
+
+const panel=
+document.getElementById("imagePanel");
+
+if(panel.classList.contains("open")){
+
+closeImagePanel();
+
+}else{
+
+panel.classList.add("open");
+
+document
+.getElementById("overlay")
+.classList.add("show");
+
+document
+.getElementById("imagePrompt")
+.focus();
+
+}
+
+}
+
+
+function changeCharacter(){
+
+const choice=
 document.getElementById("character").value;
 
-if(choice === "custom") {
+if(choice==="custom"){
 
-const custom =
-document
-.getElementById("customPersonality")
-.value.trim();
+personality=
+document.getElementById("customPersonality")
+.value.trim()
+||
+"You are a friendly AI companion. Speak naturally.";
 
-personality =
-custom ||
-"You are a friendly AI companion. " +
-"Speak naturally and do not use roleplay actions.";
+document.getElementById("characterName")
+.innerText="Custom";
 
-document
-.getElementById("characterName")
-.innerText = "Custom";
+}else{
 
-return;
+personality=characters[choice];
+
+document.getElementById("characterName")
+.innerText=names[choice];
 
 }
-
-personality =
-characters[choice];
-
-document
-.getElementById("characterName")
-.innerText =
-names[choice];
 
 }
 
 
 document
 .getElementById("customPersonality")
-.addEventListener(
-"input",
-function() {
+.addEventListener("input",function(){
 
 if(
-document.getElementById("character").value
-===
-"custom"
-) {
+document.getElementById("character").value==="custom"
+){
 
-personality =
-this.value.trim() ||
-
-"You are a friendly AI companion. " +
-"Speak naturally.";
+personality=
+this.value.trim()
+||
+"You are a friendly AI companion. Speak naturally.";
 
 }
 
 });
 
 
-function changeBackground() {
+function changeBackground(){
 
-const color =
-document
-.getElementById("background")
-.value;
-
-document
-.documentElement
-.style
-.setProperty(
+document.documentElement.style.setProperty(
 "--background",
-color
+document.getElementById("background").value
 );
 
 }
 
 
-function customBG() {
+function customBG(){
 
-const color =
-document
-.getElementById("customBackground")
-.value;
-
-document
-.documentElement
-.style
-.setProperty(
+document.documentElement.style.setProperty(
 "--background",
-color
+document.getElementById("customBackground").value
 );
 
 }
 
 
-function changeAccent() {
+function changeAccent(){
 
-const color =
-document
-.getElementById("accent")
-.value;
-
-document
-.documentElement
-.style
-.setProperty(
+document.documentElement.style.setProperty(
 "--accent",
-color
+document.getElementById("accent").value
 );
 
 }
 
 
-function addMessage(text, type) {
+function scrollToMessage(element){
 
-    const chat = document.getElementById("chat");
+    const chat =
+        document.getElementById("chat");
 
-    const message = document.createElement("div");
-    message.className = "message " + type;
+    chat.scrollTo({
+        top:
+            element.offsetTop -
+            chat.clientHeight / 2 +
+            element.clientHeight / 2,
 
-    const bubble = document.createElement("div");
-    bubble.className = "bubble";
-    bubble.innerText = text;
-
-    message.appendChild(bubble);
-    chat.appendChild(message);
-
-    // Keep the newest message comfortably above the input bar
-    requestAnimationFrame(() => {
-        message.scrollIntoView({
-            behavior: "smooth",
-            block: "center"
-        });
+        behavior:"smooth"
     });
+
 }
 
-function showTyping() {
 
-    const chat = document.getElementById("chat");
+function addMessage(text,type){
 
-    const message = document.createElement("div");
+const message=
+document.createElement("div");
 
-    message.id = "typing";
-    message.className = "message ai";
+message.className=
+"message "+type;
 
-    message.innerHTML =
-        '<div class="typing">' +
-        '<span class="dot"></span>' +
-        '<span class="dot"></span>' +
-        '<span class="dot"></span>' +
-        '</div>';
+const bubble=
+document.createElement("div");
 
-    chat.appendChild(message);
+bubble.className="bubble";
 
-    requestAnimationFrame(() => {
-        message.scrollIntoView({
-            behavior: "smooth",
-            block: "center"
-        });
-    });
+bubble.innerText=text;
+
+message.appendChild(bubble);
+
+document
+.getElementById("chat")
+.appendChild(message);
+
+scrollToMessage(message);
+
 }
 
-function removeTyping() {
 
-const typing =
+function showTyping(){
+
+const message=
+document.createElement("div");
+
+message.id="typing";
+
+message.className="message ai";
+
+message.innerHTML=
+'<div class="typing">'+
+'<span class="dot"></span>'+
+'<span class="dot"></span>'+
+'<span class="dot"></span>'+
+'</div>';
+
+document
+.getElementById("chat")
+.appendChild(message);
+
+scrollToMessage(message);
+
+}
+
+
+function removeTyping(){
+
+const element=
 document.getElementById("typing");
 
-if(typing)
-typing.remove();
+if(element){
+element.remove();
+}
 
 }
 
 
-async function sendMessage() {
+/* PUTER IMAGE GENERATOR */
 
-const input =
-document.getElementById("message");
+async function generateImage(){
 
-const text =
-input.value.trim();
+const prompt=
+document
+.getElementById("imagePrompt")
+.value
+.trim();
 
-if(!text)
+const button=
+document
+.getElementById("generateButton");
+
+const status=
+document
+.getElementById("imageStatus");
+
+
+if(!prompt){
+
+status.innerText=
+"Enter a prompt first.";
+
 return;
 
+}
 
-input.value = "";
+
+if(
+typeof puter==="undefined" ||
+!puter.ai ||
+!puter.ai.txt2img
+){
+
+status.innerText=
+"Puter image service is unavailable.";
+
+return;
+
+}
+
+
+button.disabled=true;
+
+button.innerText=
+"⏳ Generating...";
+
+status.innerText=
+"🎨 Generating with Puter...";
+
+
+try{
+
+/*
+ * EXACT working Puter call.
+ */
+
+const image=
+await puter.ai.txt2img(
+prompt,
+{
+model:"openai/gpt-image-2",
+quality:"low"
+}
+);
+
+
+if(!image){
+
+throw new Error(
+"Puter returned no image."
+);
+
+}
+
+
+addMessage(
+"🖼️ Generated: "+prompt,
+"ai"
+);
+
+
+const message=
+document.createElement("div");
+
+message.className="message ai";
+
+
+const card=
+document.createElement("div");
+
+card.className="generated";
+
+
+image.style.width="100%";
+image.style.display="block";
+image.style.borderRadius="13px";
+
+card.appendChild(image);
+
+
+const links=
+document.createElement("div");
+
+links.className="image-links";
+
+
+const download=
+document.createElement("a");
+
+download.href=image.src;
+download.download="puter-image.png";
+download.innerText="⬇️ Download";
+
+
+const open=
+document.createElement("a");
+
+open.href=image.src;
+open.target="_blank";
+open.rel="noopener";
+open.innerText="🔗 Open";
+
+
+links.appendChild(download);
+links.appendChild(open);
+
+card.appendChild(links);
+
+message.appendChild(card);
+
+document
+.getElementById("chat")
+.appendChild(message);
+
+scrollToMessage(message);
+
+
+document
+.getElementById("imagePrompt")
+.value="";
+
+status.innerText="✅ Done!";
+
+}catch(error){
+
+console.error(
+"Puter image error:",
+error
+);
+
+status.innerText=
+"❌ Generation failed: "+
+(error.message || String(error));
+
+}finally{
+
+button.disabled=false;
+
+button.innerText=
+"✨ Generate";
+
+}
+
+}
+
+
+/* CHAT */
+
+async function sendMessage(){
+
+const input=
+document.getElementById("message");
+
+const text=
+input.value.trim();
+
+if(!text){
+return;
+}
+
+input.value="";
 
 addMessage(text,"user");
+
+history.push({
+role:"user",
+content:text
+});
 
 showTyping();
 
 
-history.push({
+try{
 
-role: "user",
-
-content: text
-
-});
-
-
-try {
-
-const response =
-await fetch("/chat", {
-
-method: "POST",
-
-headers: {
-
-"Content-Type":
-"application/json"
-
+const response=
+await fetch(
+"/chat",
+{
+method:"POST",
+headers:{
+"Content-Type":"application/json"
 },
-
-body: JSON.stringify({
-
-history: history,
-
-personality: personality
-
+body:JSON.stringify({
+history:history,
+personality:personality,
+voice:document
+.getElementById("voiceEnabled")
+.checked
 })
+}
+);
 
-});
 
-
-const data =
+const data=
 await response.json();
 
 removeTyping();
 
 
-if(data.error) {
+if(data.error){
 
 addMessage(
-"⚠️ " + data.error,
+"⚠️ "+data.error,
 "ai"
 );
 
@@ -1024,22 +1126,42 @@ data.reply,
 
 
 history.push({
-
-role: "assistant",
-
-content: data.reply
-
+role:"assistant",
+content:data.reply
 });
 
 
+if(
+data.audio &&
+document
+.getElementById("voiceEnabled")
+.checked
+){
+
+playVoice(
+data.audio,
+data.audio_type
+);
+
 }
 
-catch(error) {
+
+if(data.voice_error){
+
+console.error(
+"Fish Audio:",
+data.voice_error
+);
+
+}
+
+}catch(error){
 
 removeTyping();
 
 addMessage(
-"⚠️ Connection error.",
+"⚠️ Connection error: "+
+error.message,
 "ai"
 );
 
@@ -1048,22 +1170,61 @@ addMessage(
 }
 
 
-function newChat() {
+/* AUDIO */
 
-history = [];
+function playVoice(audio,audioType){
+
+try{
+
+const type=
+audioType || "audio/mpeg";
+
+const player=
+new Audio(
+"data:"+type+";base64,"+audio
+);
+
+player.volume=1;
+
+player.play().catch(function(error){
+
+console.error(
+"Audio playback error:",
+error
+);
+
+addMessage(
+"⚠️ The browser could not play the AI voice.",
+"ai"
+);
+
+});
+
+}catch(error){
+
+console.error(
+"Voice error:",
+error
+);
+
+}
+
+}
+
+
+/* NEW CHAT */
+
+function newChat(){
+
+history=[];
 
 document
 .getElementById("chat")
-.innerHTML =
-
-'<div class="message ai">' +
-
-'<div class="bubble">' +
-
-"New conversation started. ✨" +
-
-'</div>' +
-
+.innerHTML=
+'<div class="message ai">'+
+'<div class="bubble">'+
+'New conversation started. ✨'+
+'</div>'+
 '</div>';
 
 closeSettings();
@@ -1071,16 +1232,16 @@ closeSettings();
 }
 
 
+/* ENTER TO SEND */
+
 document
 .getElementById("message")
-.addEventListener(
-"keydown",
-function(event) {
+.addEventListener("keydown",function(event){
 
 if(
-event.key === "Enter" &&
+event.key==="Enter" &&
 !event.shiftKey
-) {
+){
 
 event.preventDefault();
 
@@ -1090,116 +1251,204 @@ sendMessage();
 
 });
 
+
+/* IMAGE ENTER */
+
+document
+.getElementById("imagePrompt")
+.addEventListener("keydown",function(event){
+
+if(
+event.key==="Enter" &&
+!event.shiftKey
+){
+
+event.preventDefault();
+
+generateImage();
+
+}
+
+});
+
+
+/* ESC */
+
+document.addEventListener("keydown",function(event){
+
+if(event.key==="Escape"){
+closePanels();
+}
+
+});
+
 </script>
 
 </body>
 </html>
-"""
+'''
 
+
+# ============================================================
+# HOME
+# ============================================================
 
 @app.route("/")
 def home():
     return HTML
 
 
+# ============================================================
+# FISH AUDIO
+# ============================================================
+
+def fish_tts(text):
+
+    api_key = os.environ.get("FISH_API_KEY")
+    voice_id = os.environ.get("FISH_VOICE_ID")
+
+    if not api_key:
+        raise RuntimeError("FISH_API_KEY is missing.")
+
+    if not voice_id:
+        raise RuntimeError("FISH_VOICE_ID is missing.")
+
+    payload = {
+        "text": text,
+        "reference_id": voice_id
+    }
+
+    body = json.dumps(payload).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://api.fish.audio/v1/tts",
+        data=body,
+        headers={
+            "Authorization": "Bearer " + api_key,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+            "model": "s2.1-pro-free"
+        },
+        method="POST"
+    )
+
+    try:
+
+        with urllib.request.urlopen(req, timeout=90) as response:
+
+            audio = response.read()
+
+            content_type = response.headers.get(
+                "Content-Type",
+                "audio/mpeg"
+            )
+
+        if not audio:
+            raise RuntimeError(
+                "Fish Audio returned empty audio."
+            )
+
+        print(
+            "Fish Audio:",
+            len(audio),
+            "bytes",
+            content_type
+        )
+
+        return {
+            "data": base64.b64encode(audio).decode("utf-8"),
+            "type": content_type
+        }
+
+    except urllib.error.HTTPError as error:
+
+        error_text = error.read().decode(
+            "utf-8",
+            errors="replace"
+        )
+
+        raise RuntimeError(
+            "Fish Audio error: " + error_text
+        )
+
+
+# ============================================================
+# CHAT
+# ============================================================
+
 @app.route("/chat", methods=["POST"])
 def chat():
 
     data = request.json or {}
 
-    history = data.get(
-        "history",
-        []
-    )
+    history = data.get("history", [])
 
     personality = data.get(
         "personality",
         "You are a helpful AI assistant. Speak naturally."
     )
 
+    voice_requested = bool(
+        data.get("voice", False)
+    )
 
     messages = [
-
         {
             "role": "system",
-            "content": personality
+            "content": str(personality)
         }
-
     ]
-
 
     for item in history:
 
-        role = item.get("role")
+        if not isinstance(item, dict):
+            continue
 
+        role = item.get("role")
         content = item.get("content")
 
         if role in ["user", "assistant"] and content:
 
             messages.append({
-
                 "role": role,
-
-                "content": content
-
+                "content": str(content)
             })
 
+
+    # ========================================================
+    # OPENROUTER
+    # ========================================================
 
     api_key = os.environ.get(
         "OPENROUTER_API_KEY"
     )
 
-
     if not api_key:
 
         return jsonify({
-
             "error":
             "OpenRouter API key is missing."
-
         })
 
 
     payload = {
-
-        "model":
-        "openrouter/free",
-
-        "messages":
-        messages
-
+        "model": "openrouter/free",
+        "messages": messages
     }
 
-
-    body = json.dumps(
-        payload
-    ).encode("utf-8")
-
+    body = json.dumps(payload).encode("utf-8")
 
     req = urllib.request.Request(
-
         "https://openrouter.ai/api/v1/chat/completions",
-
         data=body,
-
         headers={
-
-            "Content-Type":
-            "application/json",
-
-            "Authorization":
-            "Bearer " + api_key,
-
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + api_key,
             "HTTP-Referer":
-            "http://localhost:5000",
-
-            "X-Title":
-            "AI Companion"
-
+            "https://my-ai-companion-dtoi.onrender.com",
+            "X-Title": "AI Companion"
         },
-
         method="POST"
-
     )
 
 
@@ -1211,60 +1460,115 @@ def chat():
         ) as response:
 
             result = json.loads(
-                response
-                .read()
-                .decode("utf-8")
+                response.read().decode("utf-8")
             )
 
 
-        reply = (
-            result
-            ["choices"]
-            [0]
-            ["message"]
-            ["content"]
+        choices = result.get("choices")
+
+        if not choices:
+
+            return jsonify({
+                "error":
+                "OpenRouter returned no response."
+            })
+
+
+        message = choices[0].get(
+            "message",
+            {}
         )
 
+        reply = message.get("content")
 
-        return jsonify({
+        if not reply:
 
-            "reply":
-            reply
+            return jsonify({
+                "error":
+                "The AI returned an empty response."
+            })
 
-        })
+
+        response_data = {
+            "reply": reply
+        }
 
 
-    except urllib.error.HTTPError as e:
+        # ====================================================
+        # FISH AUDIO
+        # ====================================================
 
-        error = (
-            e.read()
-            .decode("utf-8")
+        if voice_requested:
+
+            try:
+
+                audio = fish_tts(reply)
+
+                response_data["audio"] = audio["data"]
+
+                response_data["audio_type"] = audio["type"]
+
+            except Exception as voice_error:
+
+                print(
+                    "Fish TTS error:",
+                    voice_error
+                )
+
+                response_data["voice_error"] = str(
+                    voice_error
+                )
+
+
+        return jsonify(response_data)
+
+
+    except urllib.error.HTTPError as error:
+
+        error_text = error.read().decode(
+            "utf-8",
+            errors="replace"
         )
 
-        print(error)
+        print(
+            "OpenRouter error:",
+            error_text
+        )
 
         return jsonify({
-
             "error":
-            "OpenRouter error: " + error
-
+            "OpenRouter error: " +
+            error_text
         })
 
 
-    except Exception as e:
+    except Exception as error:
 
-        print(e)
+        print(
+            "Server error:",
+            error
+        )
 
         return jsonify({
-
             "error":
-            "Server error: " + str(e)
-
+            "Server error: " +
+            str(error)
         })
 
 
-app.run(
-    host="0.0.0.0",
-    port=int(os.environ.get("PORT", 5000)),
-    debug=False
-)
+# ============================================================
+# START SERVER
+# ============================================================
+
+if __name__ == "__main__":
+
+    app.run(
+        host="0.0.0.0",
+        port=int(
+            os.environ.get(
+                "PORT",
+                5000
+            )
+        ),
+        debug=False
+    )
