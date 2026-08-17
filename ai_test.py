@@ -16,6 +16,86 @@ HTML = r'''
 <script src="https://js.puter.com/v2/"></script>
 
 <style>
+#loadingScreen{
+    position:fixed;
+    inset:0;
+    background:
+    radial-gradient(circle at top,#25254a,#090910 60%);
+    z-index:9999;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:white;
+}
+
+.loader-box{
+    text-align:center;
+    animation:fadeIn 1s ease;
+}
+
+.logo{
+    width:90px;
+    height:90px;
+    margin:auto;
+    border-radius:50%;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:45px;
+    background:linear-gradient(135deg,#6366f1,#ec4899);
+    box-shadow:0 0 40px #6366f1;
+}
+
+.loader-box h1{
+    margin:20px 0 5px;
+    font-size:32px;
+}
+
+.loader-box p{
+    color:#aaa;
+    margin-bottom:25px;
+}
+
+.loading-bar{
+    width:220px;
+    height:8px;
+    background:#222;
+    border-radius:20px;
+    overflow:hidden;
+    margin:auto;
+}
+
+.loading-fill{
+    height:100%;
+    width:0%;
+    background:linear-gradient(90deg,#6366f1,#ec4899);
+    animation:load 2.5s forwards;
+}
+
+.loader-box span{
+    display:block;
+    margin-top:15px;
+    letter-spacing:5px;
+    font-size:12px;
+    color:#aaa;
+}
+
+@keyframes load{
+    from{width:0}
+    to{width:100%}
+}
+
+@keyframes fadeIn{
+    from{
+        opacity:0;
+        transform:scale(.8);
+    }
+    to{
+        opacity:1;
+        transform:scale(1);
+    }
+}
+
 :root{
  --accent:#6366f1;
  --background:#090910;
@@ -80,20 +160,59 @@ body{
  color:#6cff9b
 }
 
+/* TOP BUTTON AREA */
+
 .top-buttons{
- display:flex;
- gap:7px
+    margin-left:auto;
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+    gap:8px;
 }
 
+
+/* TOP BUTTONS */
+
 .top-button{
- width:43px;
- height:43px;
- border:0;
- border-radius:13px;
- background:var(--accent);
- color:white;
- font-size:19px;
- cursor:pointer
+    width:44px;
+    height:44px;
+    flex:none;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    border:none;
+    border-radius:14px;
+
+    color:white;
+    font-size:20px;
+
+    background:rgba(255,255,255,0.08);
+    backdrop-filter:blur(15px);
+
+    box-shadow:
+    0 4px 20px rgba(0,0,0,.35),
+    inset 0 0 12px rgba(255,255,255,.08);
+
+    transition:
+    transform .2s ease,
+    box-shadow .2s ease,
+    background .2s ease;
+}
+
+
+.top-button:hover{
+    background:rgba(99,102,241,.35);
+
+    box-shadow:
+    0 0 20px var(--accent);
+
+    transform:translateY(-2px);
+}
+
+
+.top-button:active{
+    transform:scale(.9);
 }
 
 #chat{
@@ -177,15 +296,32 @@ textarea{
 }
 
 .send{
- width:45px;
- height:45px;
- flex:none;
- border:0;
- border-radius:14px;
- background:var(--accent);
- color:white;
- font-size:20px;
- cursor:pointer
+    width:50px;
+    height:50px;
+    border-radius:17px;
+    background:
+    linear-gradient(
+        135deg,
+        var(--accent),
+        #a855f7
+    );
+    border:none;
+    color:white;
+    font-size:22px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    box-shadow:
+    0 0 25px rgba(99,102,241,.6);
+    transition:.25s;
+}
+
+.send:hover{
+    transform:rotate(-8deg) scale(1.08);
+}
+
+.send:active{
+    transform:scale(.85);
 }
 
 .sidebar{
@@ -399,10 +535,100 @@ input[type=color]{
  0%,100%{opacity:.2}
  50%{opacity:1}
 }
+
+/* ALYA PREMIUM OVERRIDE */
+
+body{
+background:
+radial-gradient(circle at 20% 0%,#312e81 0%,transparent 35%),
+radial-gradient(circle at 90% 30%,#4c1d95 0%,transparent 30%),
+#090910;
+}
+
+.header{
+background:rgba(10,10,18,.72);
+backdrop-filter:blur(20px);
+}
+
+.avatar{
+box-shadow:0 0 25px var(--accent);
+animation:alyaPulse 3s infinite;
+}
+
+@keyframes alyaPulse{
+50%{
+box-shadow:0 0 45px var(--accent);
+}
+}
+
+.bubble{
+backdrop-filter:blur(12px);
+border:1px solid rgba(255,255,255,.08);
+box-shadow:0 8px 25px rgba(0,0,0,.25);
+}
+
+.ai .bubble{
+background:linear-gradient(
+135deg,
+rgba(255,255,255,.14),
+rgba(255,255,255,.04)
+);
+}
+
+.user .bubble{
+background:linear-gradient(
+135deg,
+var(--accent),
+#a855f7
+);
+}
+
+.input-box{
+backdrop-filter:blur(20px);
+background:rgba(20,20,32,.75);
+}
+
+.send{
+box-shadow:0 0 20px var(--accent);
+transition:.2s;
+}
+
+.send:active{
+transform:scale(.9);
+}
+
+.sidebar,
+.image-panel{
+backdrop-filter:blur(25px);
+background:rgba(15,15,25,.85);
+}
+
+.top-button{
+box-shadow:0 0 15px rgba(99,102,241,.5);
+}
+
+.status{
+text-shadow:0 0 10px #6cff9b;
+}
+
 </style>
 </head>
 
 <body>
+<div id="loadingScreen">
+    <div class="loader-box">
+        <div class="logo">🤖</div>
+        <h1>Alya AI</h1>
+        <p>Created by Alnard</p>
+
+        <div class="loading-bar">
+            <div class="loading-fill"></div>
+        </div>
+
+        <span>LOADING...</span>
+    </div>
+</div>
+
 
 <div class="app">
 
@@ -1281,6 +1507,17 @@ closePanels();
 }
 
 });
+
+window.onload=function(){
+    setTimeout(()=>{
+        document.getElementById("loadingScreen").style.opacity="0";
+        
+        setTimeout(()=>{
+            document.getElementById("loadingScreen").remove();
+        },500);
+
+    },2500);
+};
 
 </script>
 
