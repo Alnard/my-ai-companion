@@ -1,65 +1,49 @@
 import os
 import re
+import json
+import base64
 import requests
-from flask import Flask, request, jsonify, render_template_string
+from flask import Flask, request, jsonify, Response, stream_with_context, render_template_string
 
 app = Flask(__name__)
 
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 FISH_API_KEY = os.getenv("FISH_API_KEY", "")
 FISH_VOICE_ID = os.getenv("FISH_VOICE_ID", "")
-
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
 
-GODOT4_RULES = """
-You are a Godot 4.x GDScript coding assistant.
+session = requests.Session()
 
-GODOT RULES:
-- Write code strictly for Godot 4.x.
-- Never use Godot 3 syntax, APIs, nodes, methods, or examples.
-- Use correct Godot 4.x GDScript syntax and APIs.
-- Prefer complete, ready-to-paste scripts instead of incomplete snippets.
-- Clearly state which node each script should be attached to.
-- Keep code compact and easy to copy on a mobile phone.
-- Use the user's existing node names and scene structure when provided.
-- Avoid unnecessary files and complicated project structures.
-- When the user reports an error, fix the existing Godot 4 code.
-- Explain steps clearly, one at a time, for someone using Godot on a phone.
-- Do not switch to Godot 3.
+BASE_SYSTEM_RULES = """
+You are Alya, a fast, versatile, and intelligent AI assistant created by Alnard.
+
+GENERAL RULES:
+- Help with any topic the user asks about: coding, writing, brainstorming, general questions, or game development.
+- Be concise, direct, and well-structured so replies are fast to read on mobile and desktop screens.
+- Use Markdown formatting naturally (bold key terms, bullet lists, and fenced code blocks).
+
+GODOT 4.x CONDITIONAL RULES:
+- ONLY apply Godot 4.x rules when the user explicitly asks about Godot, GDScript, or when Godot Specialist Mode is enabled.
+- When writing Godot code, write strictly for Godot 4.x (never Godot 3 syntax, nodes, or APIs), state which node each script attaches to, and provide complete, ready-to-paste scripts.
 
 CODE FORMATTING:
-- Wrap every code block in Markdown triple backticks.
-- Include a language label, such as gdscript, python, javascript, html, or bash.
-- Keep explanations outside code blocks.
-- Put different scripts in separate code blocks.
-- Never put explanations inside a code block.
-- Make code blocks complete and ready to copy.
-- Do not put ordinary sentences inside code blocks.
+- Wrap every code block in Markdown triple backticks with a language label (e.g., gdscript, python, javascript, html, bash).
+- Keep explanations outside code blocks and separate distinct files into separate code blocks.
+"""
+
+GODOT_SPECIALIST_ADDON = """
+[GODOT 4.x SPECIALIST MODE ACTIVE]
+- Strictly use Godot 4.x GDScript syntax and APIs. Never use Godot 3 syntax.
+- State which node each script attaches to.
+- Provide complete, compact, mobile-friendly scripts ready to copy-paste.
 """
 
 PERSONALITIES = {
-    "alya": (
-        "You are Alya, a friendly Godot 4.x development assistant. "
-        "Help the user build their game step by step. "
-        "Speak naturally and casually. "
-        "Do not use roleplay actions or stage directions."
-    ),
-    "friendly": (
-        "You are a friendly and helpful Godot 4.x coding assistant. "
-        "Explain things simply and solve problems step by step."
-    ),
-    "genius": (
-        "You are an expert Godot 4.x developer. "
-        "Provide technically accurate code and explain important details."
-    ),
-    "calm": (
-        "You are a patient Godot 4.x coding assistant. "
-        "Explain errors and solutions clearly without overwhelming the user."
-    ),
-    "custom": (
-        "You are a customizable Godot 4.x coding assistant. "
-        "Follow the user's custom personality while obeying every Godot 4.x rule."
-    ),
+    "alya": "Speak naturally, warmly, and casually like a smart creative partner. Avoid roleplay actions.",
+    "friendly": "Be extra encouraging, approachable, and simple. Break complex topics into easy steps.",
+    "genius": "Act as a senior engineer and expert. Give technically deep, accurate solutions.",
+    "calm": "Be calm, patient, and reassuring without overwhelming the user.",
+    "custom": "Follow the user's custom style instructions carefully while remaining clear and helpful.",
 }
 
 
@@ -68,8 +52,13 @@ def fish_tts(text):
     if not FISH_API_KEY or not FISH_VOICE_ID:
         return None
 
+    clean_text = re.sub(r"```[\s\S]*?```", " Code block omitted. ", text)
+    clean_text = re.sub(r"[`*_#>-]", "", clean_text).strip()
+    if not clean_text:
+        return None
+
     try:
-        response = requests.post(
+        response = session.post(
             "https://api.fish.audio/v1/tts",
             headers={
                 "Authorization": f"Bearer {FISH_API_KEY}",
@@ -77,18 +66,15 @@ def fish_tts(text):
                 "model": "s2.1-pro-free",
             },
             json={
-                "text": text[:2500],
+                "text": clean_text[:2000],
                 "reference_id": FISH_VOICE_ID,
                 "format": "mp3",
             },
-            timeout=60,
+            timeout=30,
         )
 
         if response.ok and response.content:
-            import base64
             return base64.b64encode(response.content).decode("utf-8")
-
-        print("Fish Audio error:", response.status_code, response.text[:300])
 
     except Exception as error:
         print("Fish Audio error:", error)
@@ -96,30 +82,29 @@ def fish_tts(text):
     return None
 
 
-HTML = r"""
-<!DOCTYPE html>
+HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport"
-      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<meta name="theme-color" content="#101014">
-<title>Alya AI</title>
-
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b0b10">
+<title>Alya AI · Studio</title>
 <script src="https://js.puter.com/v2/"></script>
-
 <style>
 :root {
-    --bg: #101014;
-    --panel: #19191f;
-    --panel2: #22222a;
-    --border: #30303a;
-    --text: #f1f1f7;
-    --muted: #9999aa;
+    --bg: #0b0b10;
+    --panel: rgba(24, 24, 34, 0.82);
+    --panel-solid: #161620;
+    --panel2: #20202e;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #f4f4fa;
+    --muted: #9898b0;
     --accent: #a78bfa;
-    --accent2: #7c5ce7;
-    --user: #40316b;
-    --code: #202027;
+    --accent-dark: #7c3aed;
+    --accent-glow: rgba(167, 139, 250, 0.25);
+    --user-bg: linear-gradient(135deg, #4c3585, #372566);
+    --code-bg: #111118;
 }
 
 * {
@@ -134,16 +119,28 @@ html, body {
     overflow: hidden;
     background: var(--bg);
     color: var(--text);
-    font-family: system-ui, -apple-system, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    -webkit-font-smoothing: antialiased;
 }
 
-button, input, textarea, select {
-    font: inherit;
+body::before {
+    content: "";
+    position: fixed;
+    top: -18%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 90vw;
+    height: 52vh;
+    background: radial-gradient(circle, var(--accent-glow) 0%, transparent 70%);
+    pointer-events: none;
+    z-index: 0;
 }
 
+button, input, textarea, select { font: inherit; }
 button {
     cursor: pointer;
     color: inherit;
+    transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
 #app {
@@ -152,18 +149,22 @@ button {
     flex-direction: column;
     position: relative;
     overflow: hidden;
+    z-index: 1;
 }
 
+/* TOPBAR */
 .topbar {
-    height: 58px;
+    height: 62px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 0 14px;
-    background: #141419;
+    padding: 0 16px;
+    background: rgba(11, 11, 16, 0.78);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border-bottom: 1px solid var(--border);
-    z-index: 5;
+    z-index: 15;
 }
 
 .icon-btn {
@@ -174,29 +175,35 @@ button {
     background: var(--panel2);
     display: grid;
     place-items: center;
-    font-size: 18px;
+    font-size: 17px;
     flex-shrink: 0;
 }
 
-.icon-btn:active, .send-btn:active {
-    transform: scale(.95);
-}
+.icon-btn:hover { border-color: var(--border-strong); background: #29293b; }
+.icon-btn:active, .send-btn:active, .chip:active { transform: scale(0.95); }
 
-.brand {
-    min-width: 0;
-    flex: 1;
-}
+.brand { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.brand-row { display: flex; align-items: center; gap: 8px; }
+.brand-name { font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
 
-.brand-name {
-    font-size: 16px;
-    font-weight: 750;
-    letter-spacing: .2px;
+.badge-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(167, 139, 250, 0.15);
+    color: var(--accent);
+    border: 1px solid rgba(167, 139, 250, 0.3);
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
 }
 
 .brand-sub {
     font-size: 11px;
     color: var(--muted);
-    margin-top: 1px;
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
 }
 
 .status-dot {
@@ -204,105 +211,231 @@ button {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: #66e3a3;
-    margin-right: 5px;
+    background: #34d399;
+    box-shadow: 0 0 8px #34d399;
+    margin-right: 6px;
 }
 
+/* GOOGLE / YOUTUBE STYLE PROFILE AVATAR */
+.profile-wrap { position: relative; display: flex; align-items: center; gap: 8px; }
+
+.avatar-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    padding: 2px;
+    border: 1.5px solid var(--accent);
+    background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+    display: grid;
+    place-items: center;
+    box-shadow: 0 0 14px var(--accent-glow);
+}
+
+.avatar-inner {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: #14141f;
+    color: #fff;
+    font-weight: 800;
+    font-size: 15px;
+    display: grid;
+    place-items: center;
+}
+
+/* PROFILE DROPDOWN POPOVER */
+.profile-menu {
+    position: fixed;
+    top: 68px;
+    right: 16px;
+    width: min(320px, calc(100vw - 32px));
+    background: #161620;
+    border: 1px solid var(--border-strong);
+    border-radius: 20px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.68);
+    padding: 14px;
+    z-index: 40;
+    display: none;
+    animation: popIn 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.profile-menu.open { display: block; }
+
+@keyframes popIn {
+    from { opacity: 0; transform: translateY(-8px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.profile-card {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.profile-avatar-lg {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+    display: grid;
+    place-items: center;
+    font-size: 20px;
+    font-weight: 800;
+    color: #fff;
+    flex-shrink: 0;
+}
+
+.profile-details { min-width: 0; flex: 1; }
+.profile-name {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.verified-check { color: var(--accent); font-size: 14px; }
+.profile-handle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.profile-bio { font-size: 12px; line-height: 1.5; color: #c6c6da; margin: 10px 4px 12px; }
+.profile-divider { height: 1px; background: var(--border); margin: 8px 0; }
+
+.profile-action {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: none;
+    border-radius: 11px;
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+    text-align: left;
+}
+.profile-action:hover { background: rgba(255, 255, 255, 0.06); }
+.profile-action span.ico { width: 22px; text-align: center; font-size: 15px; }
+
+/* CHAT STREAM */
 #chat {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 18px 13px 25px;
-    scroll-behavior: smooth;
+    padding: 20px 14px 28px;
 }
 
 .welcome {
-    max-width: 500px;
-    margin: 14vh auto 35px;
+    max-width: 560px;
+    margin: 7vh auto 28px;
     text-align: center;
-    padding: 0 12px;
+    padding: 0 10px;
 }
 
 .welcome-logo {
-    width: 68px;
-    height: 68px;
+    width: 72px;
+    height: 72px;
     display: grid;
     place-items: center;
     margin: 0 auto 18px;
-    border-radius: 23px;
-    background: linear-gradient(135deg, var(--accent), #5540a8);
-    box-shadow: 0 8px 35px #8b5cf633;
+    border-radius: 24px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+    box-shadow: 0 12px 36px var(--accent-glow);
     font-size: 32px;
+    color: #fff;
 }
 
-.welcome h1 {
-    font-size: 27px;
-    margin: 0 0 8px;
+.welcome h1 { font-size: 28px; font-weight: 800; margin: 0 0 10px; letter-spacing: -0.3px; }
+.welcome p { font-size: 14px; line-height: 1.65; color: var(--muted); margin: 0 0 22px; }
+
+.chips-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 9px;
+    text-align: left;
 }
 
-.welcome p {
-    font-size: 13px;
-    line-height: 1.7;
-    color: var(--muted);
-}
-
-.welcome-tip {
-    display: inline-block;
-    margin-top: 10px;
-    padding: 9px 13px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    color: #c9bafa;
+.chip {
     background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 11px 13px;
     font-size: 12px;
-}
-
-.message {
+    line-height: 1.4;
+    color: #dcdce8;
     display: flex;
-    width: 100%;
-    margin: 0 0 18px;
-    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
 }
 
-.message.user {
-    justify-content: flex-end;
+.chip:hover { border-color: var(--accent); background: rgba(167, 139, 250, 0.08); }
+.chip-title { font-weight: 700; color: var(--text); font-size: 12.5px; }
+.chip-desc { color: var(--muted); font-size: 11px; }
+
+@media (max-width: 480px) {
+    .chips-grid { grid-template-columns: 1fr; }
 }
 
-.message.ai {
-    justify-content: flex-start;
+.message { display: flex; width: 100%; margin: 0 0 16px; min-width: 0; }
+.message.user { justify-content: flex-end; }
+.message.ai { justify-content: flex-start; gap: 10px; }
+
+.ai-mini-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+    display: grid;
+    place-items: center;
+    font-size: 14px;
+    font-weight: 800;
+    color: #fff;
+    flex-shrink: 0;
+    margin-top: 2px;
 }
 
 .bubble {
-    max-width: 92%;
+    max-width: 88%;
     min-width: 0;
-    padding: 12px 14px;
+    padding: 13px 16px;
     border: 1px solid var(--border);
-    border-radius: 16px;
+    border-radius: 18px;
     font-size: 14px;
-    line-height: 1.7;
+    line-height: 1.65;
     overflow-wrap: anywhere;
-    white-space: pre-wrap;
 }
 
 .user .bubble {
-    max-width: 86%;
-    background: var(--user);
-    border-color: #5a4788;
+    max-width: 84%;
+    background: var(--user-bg);
+    border-color: rgba(167, 139, 250, 0.35);
     border-bottom-right-radius: 5px;
+    white-space: pre-wrap;
 }
 
 .ai .bubble {
     background: var(--panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     border-bottom-left-radius: 5px;
 }
 
-.ai .bubble:empty {
-    display: none;
+.text-chunk { white-space: pre-wrap; }
+
+.inline-code {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 1px 6px;
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    color: #e0d4fc;
 }
 
 /* CODE CONTAINERS */
-
 .code-card {
     display: block;
     width: 100%;
@@ -310,10 +443,9 @@ button {
     min-width: 0;
     margin: 12px 0;
     overflow: hidden;
-    border: 1px solid #393945;
-    border-radius: 12px;
-    background: var(--code);
-    box-shadow: 0 5px 18px #0003;
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    background: var(--code-bg);
     white-space: normal;
 }
 
@@ -321,65 +453,53 @@ button {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
     min-height: 38px;
-    padding: 7px 10px;
-    background: #292932;
-    border-bottom: 1px solid #393945;
+    padding: 7px 12px;
+    background: #1b1b26;
+    border-bottom: 1px solid var(--border);
 }
 
 .code-language {
-    color: #c4b5fd;
+    color: var(--accent);
     font-size: 11px;
     font-weight: 750;
-    letter-spacing: .5px;
+    letter-spacing: 0.6px;
     text-transform: uppercase;
 }
 
-.copy-code {
-    padding: 5px 9px;
-    border: 1px solid #484854;
+.code-actions { display: flex; gap: 6px; }
+
+.code-btn {
+    padding: 4px 9px;
+    border: 1px solid var(--border-strong);
     border-radius: 7px;
-    background: #363640;
+    background: var(--panel2);
     color: #eeeef7;
     font-size: 11px;
     line-height: 1.4;
-    flex-shrink: 0;
 }
 
-.copy-code:active {
-    transform: scale(.96);
-}
+.code-btn:hover { border-color: var(--accent); }
 
 .code-content {
     display: block;
     width: 100%;
     max-width: 100%;
     margin: 0;
-    padding: 13px;
+    padding: 14px;
     overflow-x: auto;
-    color: #e4e4ee;
+    color: #e6e6f2;
     background: transparent;
-    font-family: monospace;
-    font-size: 12px;
-    line-height: 1.65;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.6;
     white-space: pre;
-    overflow-wrap: normal;
     -webkit-overflow-scrolling: touch;
     tab-size: 4;
 }
 
-.code-content code {
-    font-family: inherit;
-}
-
-.typing {
-    display: inline-flex;
-    gap: 5px;
-    align-items: center;
-    padding: 5px 0;
-}
-
+.typing { display: inline-flex; gap: 5px; align-items: center; padding: 5px 2px; }
 .typing span {
     width: 6px;
     height: 6px;
@@ -387,19 +507,21 @@ button {
     background: var(--accent);
     animation: bounce 1s infinite ease-in-out;
 }
-
-.typing span:nth-child(2) { animation-delay: .15s; }
-.typing span:nth-child(3) { animation-delay: .3s; }
+.typing span:nth-child(2) { animation-delay: 0.15s; }
+.typing span:nth-child(3) { animation-delay: 0.3s; }
 
 @keyframes bounce {
-    0%, 60%, 100% { transform: translateY(0); opacity: .45; }
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
     30% { transform: translateY(-5px); opacity: 1; }
 }
 
+/* COMPOSER */
 .composer-wrap {
     flex-shrink: 0;
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-    background: #141419;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    background: rgba(11, 11, 16, 0.85);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border-top: 1px solid var(--border);
 }
 
@@ -407,21 +529,26 @@ button {
     display: flex;
     align-items: flex-end;
     gap: 8px;
-    max-width: 900px;
+    max-width: 880px;
     margin: auto;
-    padding: 7px;
-    background: var(--panel);
-    border: 1px solid #393945;
-    border-radius: 17px;
+    padding: 7px 8px 7px 14px;
+    background: var(--panel-solid);
+    border: 1px solid var(--border-strong);
+    border-radius: 20px;
+}
+
+.composer:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 #prompt {
     flex: 1;
     width: 100%;
     min-width: 0;
-    max-height: 125px;
+    max-height: 130px;
     resize: none;
-    padding: 9px 7px;
+    padding: 8px 2px;
     border: 0;
     outline: none;
     color: var(--text);
@@ -430,77 +557,72 @@ button {
     line-height: 1.5;
 }
 
-#prompt::placeholder {
-    color: #777786;
-}
+#prompt::placeholder { color: #77778e; }
 
 .send-btn {
-    width: 41px;
-    height: 41px;
+    width: 40px;
+    height: 40px;
     flex-shrink: 0;
     border: 0;
-    border-radius: 12px;
-    background: var(--accent2);
+    border-radius: 14px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-dark));
     color: white;
-    font-size: 19px;
+    font-size: 17px;
     font-weight: 700;
+    display: grid;
+    place-items: center;
 }
 
-.send-btn:disabled {
-    opacity: .5;
-}
+.send-btn:disabled { opacity: 0.45; }
 
 .bottom-tools {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    max-width: 900px;
+    max-width: 880px;
     margin: 8px auto 0;
     gap: 10px;
 }
 
-.tool-group {
-    display: flex;
-    gap: 7px;
-}
+.tool-group { display: flex; gap: 7px; }
 
 .tool-btn {
     border: 1px solid var(--border);
-    border-radius: 9px;
-    padding: 6px 9px;
-    background: var(--panel);
+    border-radius: 10px;
+    padding: 5px 10px;
+    background: var(--panel-solid);
     color: var(--muted);
-    font-size: 11px;
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
 }
 
-.footer-note {
-    color: #777786;
-    font-size: 10px;
-}
+.tool-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.footer-note { color: #77778e; font-size: 11px; font-weight: 500; }
+.footer-note strong { color: var(--accent); font-weight: 600; }
 
+/* DRAWER & MODALS */
 .overlay {
     position: fixed;
     inset: 0;
     display: none;
-    z-index: 20;
-    background: #0009;
+    z-index: 30;
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(4px);
 }
-
-.overlay.open {
-    display: block;
-}
+.overlay.open { display: block; }
 
 .sidebar {
     position: absolute;
     top: 0;
     left: 0;
     bottom: 0;
-    width: min(310px, 88vw);
-    padding: 18px;
+    width: min(330px, 88vw);
+    padding: 20px;
     overflow-y: auto;
-    background: #17171d;
-    border-right: 1px solid var(--border);
-    box-shadow: 15px 0 45px #0005;
+    background: #14141e;
+    border-right: 1px solid var(--border-strong);
 }
 
 .sidebar-head {
@@ -509,64 +631,51 @@ button {
     justify-content: space-between;
     margin-bottom: 22px;
 }
+.sidebar-head h2 { font-size: 18px; margin: 0; }
 
-.sidebar-head h2 {
-    font-size: 19px;
-    margin: 0;
-}
+.setting { margin-bottom: 18px; }
+.setting label { display: block; margin-bottom: 7px; font-size: 12px; color: #c8c8d8; font-weight: 600; }
 
-.setting {
-    margin-bottom: 20px;
-}
-
-.setting label {
-    display: block;
-    margin-bottom: 8px;
-    font-size: 12px;
-    color: #c8c8d4;
-    font-weight: 650;
-}
-
-.setting select,
-.setting input[type="text"],
-.setting textarea {
+.setting select, .setting input[type="text"], .setting textarea {
     width: 100%;
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 11px;
     outline: none;
     background: var(--panel2);
     color: var(--text);
     font-size: 13px;
 }
 
-.setting textarea {
-    resize: vertical;
-    min-height: 85px;
-}
-
+.setting textarea { resize: vertical; min-height: 85px; }
 .setting input[type="color"] {
     width: 100%;
-    height: 38px;
-    border: 1px solid var(--border);
-    border-radius: 9px;
+    height: 40px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
     background: var(--panel2);
+    cursor: pointer;
 }
 
-.setting input[type="checkbox"] {
-    accent-color: var(--accent);
-    width: 17px;
-    height: 17px;
-    vertical-align: middle;
-    margin-right: 7px;
+.toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 12px;
+    border-radius: 12px;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    cursor: pointer;
 }
+.toggle-row span { font-size: 13px; color: var(--text); }
+.toggle-row input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; }
 
 .primary-btn {
     width: 100%;
     padding: 11px;
     border: 0;
-    border-radius: 10px;
-    background: var(--accent2);
+    border-radius: 11px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-dark));
     color: white;
     font-weight: 700;
     font-size: 13px;
@@ -576,8 +685,8 @@ button {
     width: 100%;
     padding: 10px;
     margin-top: 8px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 11px;
     background: var(--panel2);
     color: var(--text);
     font-size: 13px;
@@ -586,207 +695,239 @@ button {
 #imagePanel {
     position: fixed;
     inset: 0;
-    z-index: 30;
+    z-index: 35;
     display: none;
     flex-direction: column;
-    padding: 16px;
-    background: #101014;
+    padding: 18px;
+    background: var(--bg);
 }
+#imagePanel.open { display: flex; }
 
-#imagePanel.open {
+.image-inner {
+    max-width: 720px;
+    width: 100%;
+    margin: 0 auto;
     display: flex;
+    flex-direction: column;
+    height: 100%;
 }
 
-.image-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 15px;
-}
-
-.image-head h2 {
-    font-size: 18px;
-    margin: 0;
-}
+.image-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
+.image-head h2 { font-size: 18px; margin: 0; }
 
 #imagePrompt {
     width: 100%;
-    min-height: 85px;
+    min-height: 90px;
     resize: vertical;
-    padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--panel);
+    padding: 12px 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    background: var(--panel-solid);
     color: var(--text);
     outline: none;
     font-size: 14px;
 }
 
-#generateImage {
-    margin-top: 10px;
-}
+#generateImage { margin-top: 10px; }
 
 #imageResult {
     flex: 1;
     min-height: 0;
-    margin-top: 15px;
-    display: grid;
-    place-items: center;
+    margin-top: 16px;
+    padding: 16px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 16px;
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
     overflow: auto;
     color: var(--muted);
     font-size: 13px;
     text-align: center;
 }
 
-#imageResult img {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    border-radius: 12px;
-}
-
-#imageResult a {
-    color: var(--accent);
-}
+#imageResult img { max-width: 100%; max-height: 75%; object-fit: contain; border-radius: 12px; }
 
 #toast {
     position: fixed;
     left: 50%;
     bottom: 95px;
-    z-index: 50;
+    z-index: 60;
     transform: translate(-50%, 15px);
     opacity: 0;
     pointer-events: none;
-    padding: 9px 14px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: #292932;
+    padding: 9px 15px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: #232332;
     color: white;
     font-size: 12px;
-    transition: .2s;
+    transition: 0.2s;
 }
-
-#toast.show {
-    opacity: 1;
-    transform: translate(-50%, 0);
-}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 @media (min-width: 700px) {
     #chat {
-        padding-left: max(20px, calc((100% - 850px) / 2));
-        padding-right: max(20px, calc((100% - 850px) / 2));
+        padding-left: max(20px, calc((100% - 860px) / 2));
+        padding-right: max(20px, calc((100% - 860px) / 2));
     }
-
-    .bubble {
-        max-width: 85%;
-    }
+    .bubble { max-width: 82%; }
 }
 </style>
 </head>
-
 <body>
 <div id="app">
-
     <header class="topbar">
         <button class="icon-btn" id="menuButton" aria-label="Open settings">☰</button>
 
         <div class="brand">
-            <div class="brand-name">Alya AI</div>
+            <div class="brand-row">
+                <span class="brand-name">Alya AI</span>
+                <span class="badge-pill">Studio</span>
+            </div>
             <div class="brand-sub">
-                <span class="status-dot"></span>Godot 4.x Coding Assistant
+                <span class="status-dot"></span><span id="subStatus">General AI · Instant Stream</span>
             </div>
         </div>
 
-        <button class="icon-btn" id="newChatButton" aria-label="New chat">＋</button>
+        <div class="profile-wrap">
+            <button class="icon-btn" id="newChatButton" aria-label="New chat" title="New Chat">＋</button>
+            <button class="avatar-btn" id="profileButton" aria-label="Creator Profile" title="Creator Profile">
+                <div class="avatar-inner">A</div>
+            </button>
+        </div>
     </header>
+
+    <!-- GOOGLE / YOUTUBE STYLE PROFILE POPOVER -->
+    <div class="profile-menu" id="profileMenu">
+        <div class="profile-card">
+            <div class="profile-avatar-lg">A</div>
+            <div class="profile-details">
+                <div class="profile-name">Alnard <span class="verified-check">✔</span></div>
+                <div class="profile-handle">@alnard · Creator &amp; Developer</div>
+            </div>
+        </div>
+        <div class="profile-bio">
+            Building fast, mobile-friendly AI tools, games, and creative apps. Ask Alya anything—or mention <strong>Godot 4</strong> for instant GDScript help.
+        </div>
+        <div class="profile-divider"></div>
+        <button class="profile-action" id="profileSettingsBtn">
+            <span class="ico">⚙️</span> Customize Assistant &amp; Theme
+        </button>
+        <button class="profile-action" id="profileImageBtn">
+            <span class="ico">🎨</span> Open AI Image Studio
+        </button>
+        <button class="profile-action" id="profileClearBtn">
+            <span class="ico">🧹</span> Start Fresh Conversation
+        </button>
+    </div>
 
     <main id="chat">
         <div class="welcome" id="welcome">
             <div class="welcome-logo">✦</div>
-            <h1>Hey, welcome!</h1>
+            <h1>Hey, I'm Alya</h1>
             <p>
-                I'm Alya, your Godot 4.x coding assistant.
-                Tell me what you're building, share an error,
-                or ask me to write a complete script.
+                Your all-purpose AI studio for coding, writing, brainstorming, and problem-solving.
+                Need <strong>Godot 4.x</strong> scripts? Just ask!
             </p>
-            <div class="welcome-tip">
-                ✨ Ready-to-copy code · Godot 4.x only
+            <div class="chips-grid">
+                <button class="chip" data-prompt="Write a clean Python script to organize files in a folder by extension.">
+                    <span class="chip-title">🐍 Python Automation</span>
+                    <span class="chip-desc">Organize files cleanly by extension</span>
+                </button>
+                <button class="chip" data-prompt="Write a complete Godot 4.x 2D CharacterBody2D movement script with jump and gravity.">
+                    <span class="chip-title">🎮 Godot 4.x Movement</span>
+                    <span class="chip-desc">2D CharacterBody2D controller script</span>
+                </button>
+                <button class="chip" data-prompt="Give me 5 creative app or indie game ideas I can build solo.">
+                    <span class="chip-title">💡 Creative Brainstorm</span>
+                    <span class="chip-desc">Solo app &amp; indie game concepts</span>
+                </button>
+                <button class="chip" data-prompt="Explain how async/await works in JavaScript with a simple practical example.">
+                    <span class="chip-title">⚡ Quick Concept Guide</span>
+                    <span class="chip-desc">Learn async/await step by step</span>
+                </button>
             </div>
         </div>
     </main>
 
     <footer class="composer-wrap">
         <div class="composer">
-            <textarea id="prompt" rows="1"
-                placeholder="Ask Alya anything about Godot 4.x..."></textarea>
+            <textarea id="prompt" rows="1" placeholder="Ask Alya anything... (mention Godot 4 for GDScript mode)"></textarea>
             <button class="send-btn" id="sendButton" aria-label="Send">➤</button>
         </div>
-
         <div class="bottom-tools">
             <div class="tool-group">
-                <button class="tool-btn" id="imageButton">✧ Image</button>
+                <button class="tool-btn" id="imageButton">✧ Image Studio</button>
                 <button class="tool-btn" id="clearButton">Clear chat</button>
             </div>
-            <div class="footer-note">Created by Alnard</div>
+            <div class="footer-note">Crafted by <strong>Alnard</strong></div>
         </div>
     </footer>
-
 </div>
 
+<!-- SETTINGS DRAWER -->
 <div class="overlay" id="settingsOverlay">
     <aside class="sidebar">
         <div class="sidebar-head">
-            <h2>⚙ Settings</h2>
+            <h2>⚙ Studio Settings</h2>
             <button class="icon-btn" id="closeSettings">×</button>
         </div>
 
         <div class="setting">
-            <label for="characterSelect">Assistant style</label>
+            <label for="characterSelect">Assistant Style</label>
             <select id="characterSelect">
-                <option value="alya">Alya</option>
-                <option value="friendly">Friendly</option>
-                <option value="genius">Genius</option>
-                <option value="calm">Calm</option>
-                <option value="custom">Custom</option>
+                <option value="alya">Alya (Balanced &amp; Natural)</option>
+                <option value="friendly">Friendly &amp; Simple</option>
+                <option value="genius">Genius (Technical Expert)</option>
+                <option value="calm">Calm &amp; Patient</option>
+                <option value="custom">Custom Personality</option>
             </select>
         </div>
 
         <div class="setting" id="customSetting" style="display:none">
-            <label for="customPersonality">Custom personality</label>
-            <textarea id="customPersonality"
-                placeholder="Describe how Alya should communicate..."></textarea>
+            <label for="customPersonality">Custom Personality</label>
+            <textarea id="customPersonality" placeholder="Describe how Alya should communicate..."></textarea>
         </div>
 
         <div class="setting">
-            <label for="accentColor">Accent colour</label>
+            <label for="accentColor">Studio Accent Color</label>
             <input type="color" id="accentColor" value="#a78bfa">
         </div>
 
         <div class="setting">
-            <label>
-                <input type="checkbox" id="voiceToggle">
-                Enable voice replies
+            <label class="toggle-row">
+                <span>Always Lock Godot 4.x Mode</span>
+                <input type="checkbox" id="godotToggle">
             </label>
         </div>
 
-        <button class="primary-btn" id="saveSettings">Save settings</button>
-        <button class="secondary-btn" id="resetSettings">Reset settings</button>
+        <div class="setting">
+            <label class="toggle-row">
+                <span>Enable Voice Replies (TTS)</span>
+                <input type="checkbox" id="voiceToggle">
+            </label>
+        </div>
+
+        <button class="primary-btn" id="saveSettings">Save Settings</button>
+        <button class="secondary-btn" id="resetSettings">Reset Defaults</button>
     </aside>
 </div>
 
+<!-- IMAGE STUDIO -->
 <section id="imagePanel">
-    <div class="image-head">
-        <h2>✧ Image Generator</h2>
-        <button class="icon-btn" id="closeImage">×</button>
+    <div class="image-inner">
+        <div class="image-head">
+            <h2>✧ AI Image Studio</h2>
+            <button class="icon-btn" id="closeImage">×</button>
+        </div>
+        <textarea id="imagePrompt" placeholder="Describe the image, concept art, or icon you want to generate..."></textarea>
+        <button class="primary-btn" id="generateImage">Generate Image</button>
+        <div id="imageResult">Your generated image will appear here.</div>
     </div>
-
-    <textarea id="imagePrompt"
-        placeholder="Describe the image you want to create..."></textarea>
-
-    <button class="primary-btn" id="generateImage">Generate image</button>
-
-    <div id="imageResult">Your generated image will appear here.</div>
 </section>
 
 <div id="toast"></div>
@@ -794,37 +935,22 @@ button {
 <script>
 "use strict";
 
-const GODOT4_RULES = `
-You are a Godot 4.x GDScript coding assistant.
+const BASE_RULES = `You are Alya, a fast, versatile, and intelligent AI assistant created by Alnard. Help with any topic the user asks about: coding, writing, brainstorming, or Q&A. Be concise and direct. ONLY enforce Godot 4.x rules when the user mentions Godot/GDScript or when Godot Specialist Mode is enabled. Wrap every code block in Markdown triple-backtick fences with a language label (e.g., gdscript, python, javascript, html). Keep explanations outside code blocks.`;
 
-Write code strictly for Godot 4.x. Never use Godot 3 syntax,
-APIs, nodes, methods, or examples. Use correct Godot 4.x APIs.
-Prefer complete, ready-to-paste scripts. Clearly say which node
-each script attaches to. Keep code compact and mobile-friendly.
-Use the user's existing node names and scene structure.
-Avoid unnecessary files. Fix errors using Godot 4.x syntax only.
-Explain steps clearly for a user working on a phone.
-
-CODE FORMATTING:
-Wrap code in Markdown triple-backtick fences with a language label,
-such as gdscript, python, javascript, html, or bash.
-Keep explanations outside code blocks.
-Use separate code blocks for separate scripts.
-Make each script complete and ready to paste.
-Never put explanations inside code blocks.
-`;
+const GODOT_ADDON = `[GODOT 4.x SPECIALIST MODE] Write code strictly for Godot 4.x. Never use Godot 3 syntax, APIs, or nodes. State which node each script attaches to. Keep scripts complete and mobile-friendly.`;
 
 const characters = {
-    alya: "You are Alya, a friendly Godot 4.x development assistant. Help the user build their game step by step. Speak naturally and casually. Avoid roleplay actions.",
-    friendly: "You are a friendly Godot 4.x coding assistant. Explain things simply and solve problems step by step.",
-    genius: "You are an expert Godot 4.x developer. Give technically accurate solutions and explain important details.",
-    calm: "You are a calm, patient Godot 4.x coding assistant. Explain errors and solutions clearly without overwhelming the user.",
-    custom: "You are a customizable Godot 4.x coding assistant. Follow the user's custom personality while obeying all Godot 4.x coding rules."
+    alya: "Speak naturally, warmly, and casually like a smart creative partner. Avoid roleplay actions.",
+    friendly: "Be extra encouraging, approachable, and simple. Break complex topics into easy steps.",
+    genius: "Act as a senior engineer and expert. Give technically deep, accurate solutions.",
+    calm: "Be calm, patient, and reassuring without overwhelming the user.",
+    custom: "Follow the user's custom personality instructions carefully."
 };
 
 let history = [];
 let isSending = false;
 let voiceEnabled = false;
+let forceGodotMode = false;
 let currentAudio = null;
 
 const $ = id => document.getElementById(id);
@@ -834,7 +960,7 @@ function showToast(message) {
     toast.textContent = message;
     toast.classList.add("show");
     clearTimeout(showToast.timer);
-    showToast.timer = setTimeout(() => toast.classList.remove("show"), 1800);
+    showToast.timer = setTimeout(() => toast.classList.remove("show"), 2000);
 }
 
 function scrollToBottom() {
@@ -842,25 +968,44 @@ function scrollToBottom() {
     chat.scrollTop = chat.scrollHeight;
 }
 
-function getPersonality() {
+function isGodotQuery(text) {
+    return forceGodotMode || /\b(godot|gdscript|characterbody2d|characterbody3d|node2d|node3d|tilemap|rigidbody2d|area2d|\.gd)\b/i.test(text);
+}
+
+function getPersonality(latestMessage = "") {
     const selected = $("characterSelect").value;
     const custom = $("customPersonality").value.trim();
 
     let selectedPersonality = characters[selected] || characters.alya;
-
     if (selected === "custom" && custom) {
         selectedPersonality += "\nUser's custom style:\n" + custom;
     }
 
-    return GODOT4_RULES + "\n\n" + selectedPersonality;
+    const godotPart = isGodotQuery(latestMessage) ? ("\n" + GODOT_ADDON) : "";
+    return BASE_RULES + "\n" + selectedPersonality + godotPart;
 }
 
-/*
- * Converts fenced Markdown code blocks into safe code cards.
- * Only actual fenced blocks receive a Copy button.
- * Code is inserted with textContent to avoid HTML injection.
- */
+function renderFormattedText(text, parent) {
+    const parts = text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g);
+    for (const part of parts) {
+        if (!part) continue;
+        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+            const code = document.createElement("code");
+            code.className = "inline-code";
+            code.textContent = part.slice(1, -1);
+            parent.appendChild(code);
+        } else if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+            const strong = document.createElement("strong");
+            strong.textContent = part.slice(2, -2);
+            parent.appendChild(strong);
+        } else {
+            parent.appendChild(document.createTextNode(part));
+        }
+    }
+}
+
 function renderReply(text, container) {
+    container.innerHTML = "";
     const source = String(text ?? "");
     const fenceRegex = /```([^\n`]*)\n([\s\S]*?)(?:```|$)/g;
 
@@ -869,17 +1014,16 @@ function renderReply(text, container) {
 
     while ((match = fenceRegex.exec(source)) !== null) {
         const before = source.slice(lastIndex, match.index);
-
         if (before) {
-            container.appendChild(document.createTextNode(before));
+            const span = document.createElement("span");
+            span.className = "text-chunk";
+            renderFormattedText(before, span);
+            container.appendChild(span);
         }
 
-        let language = match[1].trim() || "code";
+        const language = match[1].trim() || "code";
         let code = match[2];
-
-        if (code.endsWith("\n")) {
-            code = code.slice(0, -1);
-        }
+        if (code.endsWith("\n")) code = code.slice(0, -1);
 
         const card = document.createElement("div");
         card.className = "code-card";
@@ -891,33 +1035,49 @@ function renderReply(text, container) {
         label.className = "code-language";
         label.textContent = language;
 
+        const actions = document.createElement("div");
+        actions.className = "code-actions";
+
         const copyButton = document.createElement("button");
-        copyButton.className = "copy-code";
+        copyButton.className = "code-btn";
         copyButton.type = "button";
         copyButton.textContent = "▢ Copy";
 
         copyButton.addEventListener("click", async () => {
             const copied = await copyText(code);
-
             if (copied) {
-                copyButton.textContent = "✓ Copied!";
-                setTimeout(() => {
-                    copyButton.textContent = "▢ Copy";
-                }, 1500);
+                copyButton.textContent = "✓ Copied";
+                setTimeout(() => { copyButton.textContent = "▢ Copy"; }, 1500);
             } else {
-                copyButton.textContent = "Select code";
                 showToast("Copy failed. Try selecting the code.");
             }
         });
 
+        const downloadButton = document.createElement("button");
+        downloadButton.className = "code-btn";
+        downloadButton.type = "button";
+        downloadButton.textContent = "⬇ Save";
+        downloadButton.addEventListener("click", () => {
+            const extMap = { gdscript: "gd", python: "py", javascript: "js", html: "html", css: "css", bash: "sh" };
+            const ext = extMap[language.toLowerCase()] || "txt";
+            const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `alya_snippet.${ext}`;
+            a.click();
+            URL.revokeObjectURL(url);
+        });
+
+        actions.append(copyButton, downloadButton);
+
         const pre = document.createElement("pre");
         pre.className = "code-content";
-
         const codeElement = document.createElement("code");
         codeElement.textContent = code;
 
         pre.appendChild(codeElement);
-        header.append(label, copyButton);
+        header.append(label, actions);
         card.append(header, pre);
         container.appendChild(card);
 
@@ -925,9 +1085,11 @@ function renderReply(text, container) {
     }
 
     const remaining = source.slice(lastIndex);
-
     if (remaining) {
-        container.appendChild(document.createTextNode(remaining));
+        const span = document.createElement("span");
+        span.className = "text-chunk";
+        renderFormattedText(remaining, span);
+        container.appendChild(span);
     }
 }
 
@@ -937,30 +1099,19 @@ async function copyText(text) {
             await navigator.clipboard.writeText(text);
             return true;
         }
-    } catch (error) {
-        // Try the Android-friendly fallback below.
-    }
+    } catch (e) {}
 
     const area = document.createElement("textarea");
     area.value = text;
     area.setAttribute("readonly", "");
     area.style.position = "fixed";
     area.style.left = "-9999px";
-    area.style.top = "0";
-
     document.body.appendChild(area);
-    area.focus();
     area.select();
     area.setSelectionRange(0, area.value.length);
 
     let copied = false;
-
-    try {
-        copied = document.execCommand("copy");
-    } catch (error) {
-        copied = false;
-    }
-
+    try { copied = document.execCommand("copy"); } catch (e) { copied = false; }
     area.remove();
     return copied;
 }
@@ -971,6 +1122,13 @@ function addMessage(text, type) {
 
     const row = document.createElement("div");
     row.className = "message " + type;
+
+    if (type === "ai") {
+        const avatar = document.createElement("div");
+        avatar.className = "ai-mini-avatar";
+        avatar.textContent = "✦";
+        row.appendChild(avatar);
+    }
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
@@ -984,56 +1142,67 @@ function addMessage(text, type) {
     row.appendChild(bubble);
     $("chat").appendChild(row);
     scrollToBottom();
-
-    return row;
+    return bubble;
 }
 
-function addTyping() {
+function createStreamingBubble() {
+    const welcome = $("welcome");
+    if (welcome) welcome.remove();
+
     const row = document.createElement("div");
     row.className = "message ai";
-    row.id = "typingRow";
+
+    const avatar = document.createElement("div");
+    avatar.className = "ai-mini-avatar";
+    avatar.textContent = "✦";
 
     const bubble = document.createElement("div");
     bubble.className = "bubble";
 
     const typing = document.createElement("div");
     typing.className = "typing";
-
-    for (let i = 0; i < 3; i++) {
-        typing.appendChild(document.createElement("span"));
-    }
+    for (let i = 0; i < 3; i++) typing.appendChild(document.createElement("span"));
 
     bubble.appendChild(typing);
-    row.appendChild(bubble);
+    row.append(avatar, bubble);
     $("chat").appendChild(row);
-
     scrollToBottom();
+    return bubble;
 }
 
 function speakBase64(audioBase64) {
     if (!audioBase64 || !voiceEnabled) return;
-
     try {
         if (currentAudio) {
             currentAudio.pause();
             currentAudio = null;
         }
-
         currentAudio = new Audio("data:audio/mp3;base64," + audioBase64);
-        currentAudio.play().catch(() => {
-            showToast("Tap the page before playing audio.");
-        });
+        currentAudio.play().catch(() => showToast("Tap the page before playing audio."));
     } catch (error) {
         console.error("Audio playback error:", error);
     }
 }
 
-async function sendMessage() {
+async function fetchVoice(text) {
+    if (!voiceEnabled || !text.trim()) return;
+    try {
+        const res = await fetch("/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text })
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.audio) speakBase64(data.audio);
+    } catch (e) {}
+}
+
+async function sendMessage(presetText = null) {
     if (isSending) return;
 
     const prompt = $("prompt");
-    const message = prompt.value.trim();
-
+    const message = (presetText ?? prompt.value).trim();
     if (!message) return;
 
     if (!navigator.onLine) {
@@ -1044,81 +1213,140 @@ async function sendMessage() {
     isSending = true;
     $("sendButton").disabled = true;
 
-    addMessage(message, "user");
+    const godotActive = isGodotQuery(message);
+    $("subStatus").textContent = godotActive ? "Godot 4.x Mode · Streaming" : "General AI · Streaming";
 
-    history.push({
-        role: "user",
-        content: message
-    });
+    addMessage(message, "user");
+    history.push({ role: "user", content: message });
 
     prompt.value = "";
     prompt.style.height = "auto";
 
-    addTyping();
+    const aiBubble = createStreamingBubble();
+    let fullReply = "";
+    let lastRender = 0;
 
     try {
-        const response = await fetch("/chat", {
+        const response = await fetch("/chat_stream", {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                history: history.slice(-20),
-                personality: getPersonality(),
-                voice: voiceEnabled
+                history: history.slice(-16),
+                personality: getPersonality(message),
+                godot_mode: godotActive
             })
         });
 
-        const data = await response.json();
-
-        const typing = $("typingRow");
-        if (typing) typing.remove();
-
-        if (!response.ok || data.error) {
-            const errorText = data.error || "Something went wrong.";
-            addMessage(errorText, "ai");
+        if (!response.ok || !response.body) {
+            const errData = await response.json().catch(() => ({}));
+            renderReply(errData.error || "Something went wrong.", aiBubble);
             history.pop();
             return;
         }
 
-        const reply = String(data.reply || "I couldn't generate a reply.");
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
 
-        addMessage(reply, "ai");
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
 
-        history.push({
-            role: "assistant",
-            content: reply
-        });
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop();
 
-        if (data.audio) {
-            speakBase64(data.audio);
+            for (const line of lines) {
+                if (!line.startsWith("data: ")) continue;
+                const payload = line.slice(6);
+                if (payload === "[DONE]") break;
+
+                try {
+                    const parsed = JSON.parse(payload);
+                    if (parsed.error) {
+                        renderReply(parsed.error, aiBubble);
+                        history.pop();
+                        return;
+                    }
+                    if (parsed.token) {
+                        fullReply += parsed.token;
+                        const now = performance.now();
+                        if (now - lastRender > 45) {
+                            renderReply(fullReply, aiBubble);
+                            scrollToBottom();
+                            lastRender = now;
+                        }
+                    }
+                } catch (e) {}
+            }
         }
 
+        if (!fullReply.trim()) {
+            fullReply = "I couldn't generate a reply.";
+        }
+
+        renderReply(fullReply, aiBubble);
+        history.push({ role: "assistant", content: fullReply });
+        fetchVoice(fullReply);
+
     } catch (error) {
-        const typing = $("typingRow");
-        if (typing) typing.remove();
-
-        addMessage(
-            "I couldn't connect to the server. Check your connection and try again.",
-            "ai"
-        );
-
+        renderReply("I couldn't connect to the server. Check your connection and try again.", aiBubble);
         history.pop();
         console.error(error);
-
     } finally {
         isSending = false;
         $("sendButton").disabled = false;
+        $("subStatus").textContent = forceGodotMode ? "Godot 4.x Mode · Locked" : "General AI · Ready";
         prompt.focus();
         scrollToBottom();
     }
 }
 
-$("sendButton").addEventListener("click", sendMessage);
+function resetConversation() {
+    history = [];
+    $("chat").innerHTML = `
+        <div class="welcome" id="welcome">
+            <div class="welcome-logo">✦</div>
+            <h1>Hey, I'm Alya</h1>
+            <p>
+                Your all-purpose AI studio for coding, writing, brainstorming, and problem-solving.
+                Need <strong>Godot 4.x</strong> scripts? Just ask!
+            </p>
+            <div class="chips-grid">
+                <button class="chip" data-prompt="Write a clean Python script to organize files in a folder by extension.">
+                    <span class="chip-title">🐍 Python Automation</span>
+                    <span class="chip-desc">Organize files cleanly by extension</span>
+                </button>
+                <button class="chip" data-prompt="Write a complete Godot 4.x 2D CharacterBody2D movement script with jump and gravity.">
+                    <span class="chip-title">🎮 Godot 4.x Movement</span>
+                    <span class="chip-desc">2D CharacterBody2D controller script</span>
+                </button>
+                <button class="chip" data-prompt="Give me 5 creative app or indie game ideas I can build solo.">
+                    <span class="chip-title">💡 Creative Brainstorm</span>
+                    <span class="chip-desc">Solo app &amp; indie game concepts</span>
+                </button>
+                <button class="chip" data-prompt="Explain how async/await works in JavaScript with a simple practical example.">
+                    <span class="chip-title">⚡ Quick Concept Guide</span>
+                    <span class="chip-desc">Learn async/await step by step</span>
+                </button>
+            </div>
+        </div>
+    `;
+    bindChips();
+    $("subStatus").textContent = forceGodotMode ? "Godot 4.x Mode · Locked" : "General AI · Ready";
+}
+
+function bindChips() {
+    document.querySelectorAll(".chip").forEach(chip => {
+        chip.addEventListener("click", () => sendMessage(chip.dataset.prompt));
+    });
+}
+
+$("sendButton").addEventListener("click", () => sendMessage());
 
 $("prompt").addEventListener("input", function () {
     this.style.height = "auto";
-    this.style.height = Math.min(this.scrollHeight, 125) + "px";
+    this.style.height = Math.min(this.scrollHeight, 130) + "px";
 });
 
 $("prompt").addEventListener("keydown", event => {
@@ -1128,30 +1356,101 @@ $("prompt").addEventListener("keydown", event => {
     }
 });
 
-$("menuButton").addEventListener("click", () => {
-    $("settingsOverlay").classList.add("open");
+/* Google / YouTube Style Profile Menu Toggle */
+$("profileButton").addEventListener("click", event => {
+    event.stopPropagation();
+    $("profileMenu").classList.toggle("open");
 });
 
-$("closeSettings").addEventListener("click", () => {
-    $("settingsOverlay").classList.remove("open");
-});
-
-$("settingsOverlay").addEventListener("click", event => {
-    if (event.target === $("settingsOverlay")) {
-        $("settingsOverlay").classList.remove("open");
+document.addEventListener("click", event => {
+    const menu = $("profileMenu");
+    if (menu.classList.contains("open") && !menu.contains(event.target) && !($("profileButton").contains(event.target))) {
+        menu.classList.remove("open");
     }
 });
 
-$("characterSelect").addEventListener("change", () => {
-    $("customSetting").style.display =
-        $("characterSelect").value === "custom" ? "block" : "none";
+$("profileSettingsBtn").addEventListener("click", () => {
+    $("profileMenu").classList.remove("open");
+    $("settingsOverlay").classList.add("open");
 });
+
+$("profileImageBtn").addEventListener("click", () => {
+    $("profileMenu").classList.remove("open");
+    $("imagePanel").classList.add("open");
+});
+
+$("profileClearBtn").addEventListener("click", () => {
+    $("profileMenu").classList.remove("open");
+    resetConversation();
+    showToast("Started a fresh chat!");
+});
+
+$("menuButton").addEventListener("click", () => $("settingsOverlay").classList.add("open"));
+$("closeSettings").addEventListener("click", () => $("settingsOverlay").classList.remove("open"));
+$("settingsOverlay").addEventListener("click", e => {
+    if (e.target === $("settingsOverlay")) $("settingsOverlay").classList.remove("open");
+});
+
+$("characterSelect").addEventListener("change", () => {
+    $("customSetting").style.display = $("characterSelect").value === "custom" ? "block" : "none";
+});
+
+$("newChatButton").addEventListener("click", () => {
+    resetConversation();
+    showToast("New chat ready");
+});
+
+$("clearButton").addEventListener("click", () => {
+    resetConversation();
+    showToast("Chat cleared");
+});
+
+$("imageButton").addEventListener("click", () => $("imagePanel").classList.add("open"));
+$("closeImage").addEventListener("click", () => $("imagePanel").classList.remove("open"));
+
+$("generateImage").addEventListener("click", async () => {
+    const prompt = $("imagePrompt").value.trim();
+    const result = $("imageResult");
+    if (!prompt) {
+        showToast("Enter an image prompt first.");
+        return;
+    }
+
+    result.textContent = "Generating your artwork...";
+    try {
+        if (typeof puter === "undefined" || !puter.ai?.txt2img) {
+            result.textContent = "Puter.js image service is unavailable right now.";
+            return;
+        }
+        const img = await puter.ai.txt2img(prompt);
+        result.innerHTML = "";
+        result.appendChild(img);
+
+        const dl = document.createElement("a");
+        dl.href = img.src;
+        dl.download = "alya_art.png";
+        dl.className = "tool-btn";
+        dl.textContent = "⬇ Download Image";
+        result.appendChild(dl);
+    } catch (err) {
+        result.textContent = "Image generation failed. Please try again.";
+        console.error(err);
+    }
+});
+
+function shadeColor(hex, percent) {
+    const num = parseInt(hex.replace("#", ""), 16);
+    const amt = Math.round(2.55 * percent);
+    const R = Math.min(255, Math.max(0, (num >> 16) + amt));
+    const G = Math.min(255, Math.max(0, (num >> 8 & 0x00FF) + amt));
+    const B = Math.min(255, Math.max(0, (num & 0x0000FF) + amt));
+    return "#" + (0x1000000 + R * 0x10000 + G * 0x100 + B).toString(16).slice(1);
+}
 
 function applyAccent(color) {
     document.documentElement.style.setProperty("--accent", color);
-
-    const darker = color;
-    document.documentElement.style.setProperty("--accent2", darker);
+    document.documentElement.style.setProperty("--accent-dark", shadeColor(color, -25));
+    document.documentElement.style.setProperty("--accent-glow", color + "40");
 }
 
 function saveSettings() {
@@ -1159,17 +1458,16 @@ function saveSettings() {
         character: $("characterSelect").value,
         custom: $("customPersonality").value,
         accent: $("accentColor").value,
-        voice: $("voiceToggle").checked
+        voice: $("voiceToggle").checked,
+        godot: $("godotToggle").checked
     };
 
-    try {
-        localStorage.setItem("alyaSettings", JSON.stringify(settings));
-    } catch (error) {
-        console.log("Settings could not be saved.");
-    }
+    try { localStorage.setItem("alyaSettings", JSON.stringify(settings)); } catch (e) {}
 
     voiceEnabled = settings.voice;
+    forceGodotMode = settings.godot;
     applyAccent(settings.accent);
+    $("subStatus").textContent = forceGodotMode ? "Godot 4.x Mode · Locked" : "General AI · Ready";
 
     $("settingsOverlay").classList.remove("open");
     showToast("Settings saved!");
@@ -1178,131 +1476,42 @@ function saveSettings() {
 function loadSettings() {
     try {
         const saved = JSON.parse(localStorage.getItem("alyaSettings") || "{}");
-
         if (saved.character) $("characterSelect").value = saved.character;
         if (saved.custom) $("customPersonality").value = saved.custom;
-        if (saved.accent) $("accentColor").value = saved.accent;
+        if (saved.accent) {
+            $("accentColor").value = saved.accent;
+            applyAccent(saved.accent);
+        }
         if (typeof saved.voice === "boolean") {
+            voiceEnabled = saved.voice;
             $("voiceToggle").checked = saved.voice;
         }
-    } catch (error) {
-        console.log("Using default settings.");
-    }
-
-    voiceEnabled = $("voiceToggle").checked;
-    applyAccent($("accentColor").value);
-
-    $("customSetting").style.display =
-        $("characterSelect").value === "custom" ? "block" : "none";
+        if (typeof saved.godot === "boolean") {
+            forceGodotMode = saved.godot;
+            $("godotToggle").checked = saved.godot;
+            if (forceGodotMode) $("subStatus").textContent = "Godot 4.x Mode · Locked";
+        }
+        $("customSetting").style.display = $("characterSelect").value === "custom" ? "block" : "none";
+    } catch (e) {}
 }
 
 $("saveSettings").addEventListener("click", saveSettings);
-
 $("resetSettings").addEventListener("click", () => {
-    try {
-        localStorage.removeItem("alyaSettings");
-    } catch (error) {}
-
+    localStorage.removeItem("alyaSettings");
     $("characterSelect").value = "alya";
     $("customPersonality").value = "";
     $("accentColor").value = "#a78bfa";
     $("voiceToggle").checked = false;
-
-    loadSettings();
-    showToast("Settings reset.");
+    $("godotToggle").checked = false;
+    voiceEnabled = false;
+    forceGodotMode = false;
+    applyAccent("#a78bfa");
+    $("customSetting").style.display = "none";
+    $("subStatus").textContent = "General AI · Ready";
+    showToast("Settings reset to default");
 });
 
-$("newChatButton").addEventListener("click", () => {
-    if (isSending) {
-        showToast("Wait for the current reply to finish.");
-        return;
-    }
-
-    history = [];
-    $("chat").innerHTML = `
-        <div class="welcome" id="welcome">
-            <div class="welcome-logo">✦</div>
-            <h1>New conversation</h1>
-            <p>What are we building today?</p>
-            <div class="welcome-tip">✨ Godot 4.x · Ready-to-copy code</div>
-        </div>
-    `;
-
-    if (currentAudio) {
-        currentAudio.pause();
-        currentAudio = null;
-    }
-
-    showToast("New chat started.");
-});
-
-$("clearButton").addEventListener("click", () => {
-    $("newChatButton").click();
-});
-
-$("imageButton").addEventListener("click", () => {
-    $("imagePanel").classList.add("open");
-});
-
-$("closeImage").addEventListener("click", () => {
-    $("imagePanel").classList.remove("open");
-});
-
-$("generateImage").addEventListener("click", async () => {
-    const prompt = $("imagePrompt").value.trim();
-
-    if (!prompt) {
-        showToast("Describe the image first.");
-        return;
-    }
-
-    if (typeof puter === "undefined" || !puter.ai) {
-        $("imageResult").textContent =
-            "The image service did not load. Check your internet connection.";
-        return;
-    }
-
-    const button = $("generateImage");
-    button.disabled = true;
-    button.textContent = "Generating...";
-    $("imageResult").textContent = "Creating your image. Please wait...";
-
-    try {
-        const image = await puter.ai.txt2img(
-            prompt,
-            {
-                model: "openai/gpt-image-2",
-                quality: "low"
-            }
-        );
-
-        $("imageResult").innerHTML = "";
-
-        if (image instanceof HTMLElement) {
-            image.style.maxWidth = "100%";
-            image.style.maxHeight = "100%";
-            image.style.objectFit = "contain";
-            $("imageResult").appendChild(image);
-        } else if (typeof image === "string") {
-            const img = document.createElement("img");
-            img.src = image;
-            img.alt = "Generated image";
-            $("imageResult").appendChild(img);
-        } else {
-            $("imageResult").textContent =
-                "The service returned an image in an unsupported format.";
-        }
-
-    } catch (error) {
-        console.error("Image generation error:", error);
-        $("imageResult").textContent =
-            "Image generation failed. Check the service and try again.";
-    } finally {
-        button.disabled = false;
-        button.textContent = "Generate image";
-    }
-});
-
+bindChips();
 loadSettings();
 </script>
 </body>
@@ -1311,138 +1520,81 @@ loadSettings();
 
 
 @app.route("/")
-def home():
+def index():
     return render_template_string(HTML)
 
 
-@app.route("/chat", methods=["POST"])
-def chat():
+@app.route("/chat_stream", methods=["POST"])
+def chat_stream():
     if not OPENROUTER_API_KEY:
-        return jsonify({
-            "error": "The server is missing OPENROUTER_API_KEY. Set it in your environment."
-        }), 500
+        return jsonify({"error": "OPENROUTER_API_KEY is not configured on the server."}), 500
 
     data = request.get_json(silent=True) or {}
+    history = data.get("history", [])
+    personality = data.get("personality", BASE_SYSTEM_RULES)
+    godot_mode = bool(data.get("godot_mode", False))
 
-    raw_history = data.get("history", [])
-    personality = str(data.get("personality", "")).strip()
-    want_voice = bool(data.get("voice", False))
+    system_prompt = BASE_SYSTEM_RULES + "\n\n" + str(personality)
+    if godot_mode:
+        system_prompt += "\n\n" + GODOT_SPECIALIST_ADDON
 
-    if not isinstance(raw_history, list):
-        return jsonify({"error": "Invalid chat history."}), 400
-
-    messages = [{
-        "role": "system",
-        "content": (
-            GODOT4_RULES
-            + "\n\n"
-            + (personality or PERSONALITIES["alya"])
-        )
-    }]
-
-    # Keep only recent, valid messages and limit their size.
-    for item in raw_history[-20:]:
-        if not isinstance(item, dict):
-            continue
-
+    messages = [{"role": "system", "content": system_prompt}]
+    for item in history[-16:]:
         role = item.get("role")
         content = item.get("content")
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            messages.append({"role": role, "content": content})
 
-        if role not in ("user", "assistant"):
-            continue
+    def generate():
+        try:
+            with session.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": OPENROUTER_MODEL,
+                    "messages": messages,
+                    "stream": True,
+                },
+                stream=True,
+                timeout=45,
+            ) as response:
+                if not response.ok:
+                    yield f"data: {json.dumps({'error': f'OpenRouter API error ({response.status_code}).'})}\n\n"
+                    return
 
-        if not isinstance(content, str) or not content.strip():
-            continue
+                for raw_line in response.iter_lines(decode_unicode=True):
+                    if not raw_line or not raw_line.startswith("data: "):
+                        continue
+                    chunk_str = raw_line[6:].strip()
+                    if chunk_str == "[DONE]":
+                        break
+                    try:
+                        chunk_json = json.loads(chunk_str)
+                        delta = chunk_json["choices"][0].get("delta", {})
+                        token = delta.get("content", "")
+                        if token:
+                            yield f"data: {json.dumps({'token': token})}\n\n"
+                    except Exception:
+                        continue
 
-        messages.append({
-            "role": role,
-            "content": content[:12000]
-        })
+            yield "data: [DONE]\n\n"
+        except Exception as error:
+            yield f"data: {json.dumps({'error': f'Server error: {str(error)}'})}\n\n"
 
-    if len(messages) == 1:
-        return jsonify({"error": "Please enter a message first."}), 400
+    return Response(stream_with_context(generate()), mimetype="text/event-stream")
 
-    try:
-        response = requests.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {OPENROUTER_API_KEY}",
-                "Content-Type": "application/json",
-                "HTTP-Referer": "https://my-ai-companion-dtoi.onrender.com/",
-                "X-Title": "Alya AI Companion",
-            },
-            json={
-                "model": OPENROUTER_MODEL,
-                "messages": messages,
-                "temperature": 0.7,
-            },
-            timeout=120,
-        )
 
-        if not response.ok:
-            print("OpenRouter error:", response.status_code, response.text[:500])
-            return jsonify({
-                "error": "The AI service is unavailable right now. Try again shortly."
-            }), 502
-
-        result = response.json()
-        choices = result.get("choices", [])
-
-        if not choices:
-            return jsonify({
-                "error": "The AI returned an empty response. Please try again."
-            }), 502
-
-        reply = choices[0].get("message", {}).get("content", "")
-
-        # Some providers may return content as a list of text blocks.
-        if isinstance(reply, list):
-            reply = "".join(
-                part.get("text", "")
-                for part in reply
-                if isinstance(part, dict)
-            )
-
-        reply = str(reply).strip()
-
-        if not reply:
-            return jsonify({
-                "error": "The AI returned an empty reply. Please try again."
-            }), 502
-
-        output = {"reply": reply}
-
-        # Voice is optional; a missing Fish Audio configuration
-        # will simply leave the text reply working normally.
-        if want_voice and FISH_API_KEY and FISH_VOICE_ID:
-            # Avoid reading large code replies aloud.
-            plain_text = re.sub(
-                r"```[\s\S]*?```",
-                " Code omitted. ",
-                reply
-            )
-            plain_text = re.sub(r"`([^`]+)`", r"\1", plain_text)
-            plain_text = plain_text[:2000]
-
-            audio = fish_tts(plain_text)
-
-            if audio:
-                output["audio"] = audio
-
-        return jsonify(output)
-
-    except requests.Timeout:
-        return jsonify({
-            "error": "The AI took too long to respond. Please try again."
-        }), 504
-
-    except Exception as error:
-        print("Chat error:", error)
-        return jsonify({
-            "error": "Something went wrong while generating the reply."
-        }), 500
+@app.route("/tts", methods=["POST"])
+def tts():
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text", "")).strip()
+    if not text:
+        return jsonify({"audio": None})
+    return jsonify({"audio": fish_tts(text)})
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "5000"))
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", 5000)), debug=True)
